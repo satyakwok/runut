@@ -1,0 +1,207 @@
+/// Printing. The text and the JSON output carry the same data.
+namespace runut
+
+pub struct Options {
+    pub id_name: str = "",
+    pub all: bool = false,
+    pub json: bool = false,
+}
+
+pub const GROUPS_SHOWN: u64 = 10
+
+priv fn plural(n: u64, one: str) -> str { if n == 1 { "1 ${one}" } else { "${commas(n)} ${one}s" } }
+
+/// 1234567 as 1,234,567.
+pub fn commas(n: u64) -> str {
+    let digits = "$n"
+    let out = std.bytes.Bytes.new()
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push_byte(',') }
+        out.push_byte(digits.byte(i))
+    }
+    out.to_str() ?? ""
+}
+
+/// UTC with milliseconds, `2026-01-05T10:00:01.250Z`.
+pub fn full_time(ns: i64) -> str {
+    let ms = std.i64.div_floor(ns, 1_000_000)
+    let part = ms - std.i64.div_floor(ms, 1000) * 1000
+    let dt = std.time.utc(std.time.Timestamp { ns: std.i64.div_floor(ms, 1000) * 1_000_000_000 })
+    let digits = if part < 10 { "00$part" } else if part < 100 { "0$part" } else { "$part" }
+    "${std.time.format_date(dt.date)}T${std.time.format_time(dt.time)}.${digits}Z"
+}
+
+priv fn pad(mut out: std.bytes.Bytes, text: str, width: u64) {
+    out.push_str(text)
+    let n: u64 = 0
+    for _c in text.chars() { n += 1 }
+    while n < width {
+        out.push_byte(' ')
+        n += 1
+    }
+}
+
+priv fn text_group(mut out: std.bytes.Bytes, g: Group, e: Example) {
+    out.push_str("${plural(g.count, "failed request")}, first problem seen in ${g.service}:\n  ${g.message}\n")
+    if g.count > g.untimed {
+        out.push_str("  first ${full_time(g.from_ns)}, last ${full_time(g.to_ns)}\n")
+    }
+    if g.untimed > 0 { out.push_str("  ${g.untimed} of them with no readable time on that line\n") }
+    out.push_str("  example ${e.id}, ${plural(e.total, "line")}:\n")
+    if e.before > 0 { out.push_str("      (${plural(e.before, "earlier line")} not shown)\n") }
+    let wide: u64 = 0
+    let days: Vec<str> = []
+    for r in e.rows {
+        wide = std.num.max(wide, std.num.min(r.service.len(), 24))
+        if r.hit.timed {
+            let day = full_time(r.hit.ns)[0..10].clone()
+            if !days.contains(day) { days.push(day) }
+        }
+    }
+    for r in e.rows {
+        out.push_str(if is_first(g, r) { "    > " } else { "      " })
+        let time = full_time(r.hit.ns)
+        let whole = days.len() > 1
+        if !r.hit.timed { pad(mut out, "no time", if whole { 23 } else { 12 }) }
+        else if whole { out.push_str(time[0..23]) }
+        else { out.push_str(time[11..23]) }
+        out.push_str("  ")
+        pad(mut out, r.service, wide)
+        out.push_str("  ")
+        pad(mut out, if r.level.is_empty() { "-" } else { r.level }, 5)
+        out.push_str("  ${r.message}")
+        if r.status > 0 { out.push_str(" [status ${r.status}]") }
+        out.push_str("  ${r.file}:${r.hit.line}\n")
+    }
+    if e.after > 0 { out.push_str("      (${plural(e.after, "later line")} not shown)\n") }
+    if e.lost > 0 { out.push_str("      (${plural(e.lost, "line")} not kept, memory limit)\n") }
+    out.push_byte('\n')
+}
+
+priv fn is_first(g: Group, r: Row) -> bool { r.hit.file == g.example.file && r.hit.at == g.example.at }
+
+priv fn json_time(mut w: std.json.Writer, name: str, timed: bool, ns: i64) {
+    if timed { w.field_str(name, full_time(ns)) } else { w.field_null(name) }
+}
+
+priv fn json_group(mut out: std.bytes.Bytes, g: Group, e: Example) {
+    let w = std.json.Writer.new()
+    w.object() { mut w =>
+        w.field_u64("count", g.count)
+        w.field_str("service", g.service)
+        w.field_str("message", g.message)
+        json_time(mut w, "first_time", g.count > g.untimed, g.from_ns)
+        json_time(mut w, "last_time", g.count > g.untimed, g.to_ns)
+        w.field_u64("without_time", g.untimed)
+        w.key("example")
+        w.object() { mut w =>
+            w.field_str("id", e.id)
+            w.field_u64("lines", e.total)
+            w.field_u64("earlier_not_shown", e.before)
+            w.field_u64("later_not_shown", e.after)
+            w.field_u64("not_kept", e.lost)
+            w.key("timeline")
+            w.array() { mut w =>
+                for r in e.rows {
+                    w.object() { mut w =>
+                        json_time(mut w, "time", r.hit.timed, r.hit.ns)
+                        w.field_str("service", r.service)
+                        w.field_str("level", r.level)
+                        if r.status > 0 { w.field_u64("status", r.status) }
+                        w.field_str("message", r.message)
+                        w.field_str("file", r.file)
+                        w.field_u64("line", r.hit.line)
+                        w.field_bool("first_problem", is_first(g, r))
+                    }
+                }
+            }
+        }
+    }
+    out.push_bytes(w.view_of())
+}
+
+/// What the user has to know to trust the result, or not.
+priv fn notes_of(input: Input, st: State, grouped: Grouped, fields: Vec<str>) -> Vec<str> {
+    let t = st.totals
+    let notes: Vec<str> = []
+    if t.with_id == 0 && t.lines > t.skipped {
+        let looked = if st.id_name.is_empty() { std.text.join([n.clone() for n in ID_NAMES], ", ") } else { clean(st.id_name, 60) }
+        notes.push("No ID field found, so lines cannot be joined into requests. Looked for: ${looked}. Fields seen: ${std.text.join(fields, ", ")}. Use --id NAME to pick one.")
+    }
+    let used: Vec<str> = []
+    for i in 0..5u64 { if t.id_fields[i] > 0 { used.push("${ID_NAMES[i]} (${plural(t.id_fields[i], "line")})") } }
+    if st.id_name.is_empty() && used.len() > 1 {
+        notes.push("More than one ID field is in use: ${std.text.join(used, ", ")}. Lines are joined when the values are equal. Use --id NAME to use only one.")
+    }
+    if t.bad_time > 0 { notes.push("${plural(t.bad_time, "line")} with a time that cannot be read, shown last and marked 'no time'.") }
+    if t.no_time > 0 { notes.push("${plural(t.no_time, "line")} with no time field, shown last and marked 'no time'.") }
+    if t.bad_level > 0 { notes.push("${plural(t.bad_level, "line")} with a level runut does not know, for example '${t.level_seen}'. That level is not used.") }
+    if t.too_long > 0 { notes.push("${plural(t.too_long, "line")} longer than ${commas(st.limits.block)} bytes, skipped.") }
+    if t.long_id > 0 { notes.push("${plural(t.long_id, "failed line")} with an ID longer than ${ID_MAX} bytes. These requests are not counted.") }
+    if input.repeated > 0 { notes.push("${plural(input.repeated, "file")} given more than once, read once.") }
+    if input.copy_len > 0 && input.copy_place != Place.Disk {
+        let kind = if input.copy_place == Place.Ram { "which is in memory" } else { "and runut cannot tell if that is a disk" }
+        notes.push("Piped input was stored in ${clean(input.copy_dir, 200)}, ${kind}: ${commas(input.copy_len)} bytes. It is deleted now.")
+    }
+    if st.ids_lost > 0 { notes.push("INCOMPLETE: the limit of ${commas(st.limits.ids)} failed requests was reached. ${commas(st.ids_lost)} more failed lines were not used, so there are more failed requests than shown.") }
+    if st.hits_lost > 0 { notes.push("INCOMPLETE: the limit of ${commas(st.limits.hits)} kept lines was reached. The counts are right, but ${commas(st.hits_lost)} lines are missing from the timelines.") }
+    if grouped.lost > 0 { notes.push("INCOMPLETE: ${plural(grouped.lost, "failed request")} not in any group, because the limit of ${commas(st.limits.groups)} groups was reached or the file changed.") }
+    if st.changed { notes.push("INCOMPLETE: a file changed while it was read.") }
+    notes
+}
+
+priv fn put(mut out: std.bytes.Bytes) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(out.view_of())?
+    out.clear()
+}
+
+/// Prints everything. Each group is written as soon as it is ready, so --all stays small in memory.
+pub fn print_report(input: Input, mut st: State, grouped: Grouped, fields: Vec<str>, options: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Stop, std.sys.IoError } {
+    let all = grouped.groups.len()
+    let shown = if options.all { all } else { std.num.min(all, GROUPS_SHOWN) }
+    keep_examples(mut st, grouped.groups.view_of()[0..shown])
+    let out = std.bytes.Bytes.new()
+    if options.json { out.push_str("{\"groups\":[") }
+    for k in 0..shown {
+        let e = example_of(input, mut st, grouped.groups[k])?
+        if options.json {
+            if k > 0 { out.push_byte(',') }
+            json_group(mut out, grouped.groups[k], e)
+        } else { text_group(mut out, grouped.groups[k], e) }
+        put(mut out)?
+    }
+    let t = st.totals
+    let requests = st.ids.len()
+    let notes = notes_of(input, st, grouped, fields)
+    let incomplete = st.ids_lost > 0 || st.hits_lost > 0 || grouped.lost > 0 || st.changed
+    if options.json {
+        out.push_str("],")
+        let w = std.json.Writer.new()
+        w.object() { mut w =>
+            w.field_u64("groups_total", all)
+            w.field_u64("groups_shown", shown)
+            w.key("notes")
+            w.array() { mut w => for n in notes { w.str(n) } }
+            w.field_bool("incomplete", incomplete)
+            w.key("summary")
+            w.object() { mut w =>
+                w.field_u64("files", input.sources.len())
+                w.field_u64("lines", t.lines)
+                w.field_u64("skipped", t.skipped)
+                w.field_u64("failed_requests", requests)
+                w.field_u64("failed_lines_without_id", t.no_id)
+            }
+        }
+        // The groups before this were written by hand, so drop the opening brace.
+        out.push_bytes(w.view_of()[1..w.len()])
+        out.push_byte('\n')
+        put(mut out)?
+        return
+    }
+    if all == 0 { out.push_str("No failed requests found.\n\n") }
+    if shown < all { out.push_str("${plural(all - shown, "more group")} not shown, use --all.\n\n") }
+    for n in notes { out.push_str("Note: ${n}\n") }
+    let more = if st.ids_lost > 0 { "at least " } else { "" }
+    out.push_str("${plural(input.sources.len(), "file")}, ${plural(t.lines, "line")}, ${commas(t.skipped)} skipped (not a JSON object), ${more}${plural(requests, "failed request")}, ${plural(t.no_id, "failed line")} without an ID\n")
+    put(mut out)?
+}

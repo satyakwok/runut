@@ -1,0 +1,157 @@
+/// Text from a log is not trusted. Everything runut prints from a log or a path goes through
+/// `clean` first, so a log line cannot move the cursor, change colors or hide other lines.
+namespace runut
+
+/// Longest message, service or ID that is shown, in bytes.
+pub const TEXT_MAX: u64 = 300
+
+/// End of the escape sequence whose introducer ends at `at`. An OSC-like string with no
+/// terminator only loses its introducer, so a log line cannot hide the rest of its text.
+priv fn escape_end(s: [u8], at: u64) -> u64 {
+    if at >= s.len { return at }
+    let kind = s[at]
+    if kind == '[' { return csi_end(s, at + 1) }
+    if kind == ']' || kind == 'P' || kind == 'X' || kind == '^' || kind == '_' {
+        let i = at + 1
+        while i < s.len {
+            if s[i] == 7u8 { return i + 1 }
+            if s[i] == 27u8 && i + 1 < s.len && s[i + 1] == '\\' { return i + 2 }
+            i += 1
+        }
+        return at + 1
+    }
+    let i = at
+    while i < s.len && s[i] >= 0x20u8 && s[i] <= 0x2fu8 { i += 1 }
+    if i < s.len && s[i] >= 0x30u8 && s[i] <= 0x7eu8 { i + 1 } else { at }
+}
+
+priv fn csi_end(s: [u8], from: u64) -> u64 {
+    let i = from
+    while i < s.len && s[i] >= 0x20u8 && s[i] <= 0x3fu8 { i += 1 }
+    if i < s.len && s[i] >= 0x40u8 && s[i] <= 0x7eu8 { i + 1 } else { i }
+}
+
+/// Characters that show nothing but can reorder or hide the text around them.
+priv fn is_hidden(cp: u32) -> bool {
+    (cp >= 0x80u32 && cp <= 0x9fu32) || cp == 0xadu32 || cp == 0x61cu32
+        || (cp >= 0x200bu32 && cp <= 0x200fu32) || (cp >= 0x2028u32 && cp <= 0x202eu32)
+        || (cp >= 0x2060u32 && cp <= 0x206fu32) || cp == 0xfeffu32
+        || (cp >= 0xfff9u32 && cp <= 0xfffbu32) || (cp >= 0xe0000u32 && cp <= 0xe007fu32)
+}
+
+/// `text` on one line, with no control characters and no escape codes, cut at `max` bytes.
+pub fn clean(text: str, max: u64) -> str {
+    let s: [u8] = text
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let cut = false
+    while i < s.len {
+        let c = s[i]
+        if c == 27u8 {
+            i = escape_end(s, i + 1)
+            continue
+        }
+        if c < 0x20u8 || c == 0x7fu8 {
+            // A line break inside a message still separates two words.
+            if (c == '\n' || c == '\t' || c == '\r') && !out.is_empty() && out.byte(out.len() - 1) != ' ' { out.push_byte(' ') }
+            i += 1
+            continue
+        }
+        let size: u64 = if c < 0x80u8 { 1 } else if c < 0xe0u8 { 2 } else if c < 0xf0u8 { 3 } else { 4 }
+        if c >= 0x80u8 {
+            let cp = std.text.decode_char(text, i).c
+            if cp == 0x9bu32 {
+                i = csi_end(s, i + size)
+                continue
+            }
+            if is_hidden(cp) {
+                i += size
+                continue
+            }
+        }
+        if out.len() + size > max {
+            cut = true
+            break
+        }
+        out.push_bytes(s[i..i + size])
+        i += size
+    }
+    if cut { out.push_str("...") }
+    out.to_str() ?? ""
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn is_hex(c: u8) -> bool { is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+priv fn is_word(c: u8) -> bool { is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80u8 }
+
+/// Whether an 8-4-4-4-12 UUID stands at `at`.
+priv fn uuid_at(s: [u8], at: u64) -> bool {
+    if at + 36 > s.len { return false }
+    for k in 0..36u64 {
+        let c = s[at + k]
+        let dash = k == 8 || k == 13 || k == 18 || k == 23
+        if dash != (c == '-') || (!dash && !is_hex(c)) { return false }
+    }
+    at + 36 == s.len || !is_word(s[at + 36])
+}
+
+/// A whole word is a hex value if it starts with 0x, or has 6 or more hex digits with both
+/// letters and numbers. A short one like `10240b` stays a number with a unit, but `1234567a` is
+/// more likely a random value.
+priv fn hex_word(w: [u8]) -> bool {
+    if w.len > 2 && w[0] == '0' && (w[1] == 'x' || w[1] == 'X') {
+        for k in 2..w.len { if !is_hex(w[k]) { return false } }
+        return true
+    }
+    if w.len < 6 { return false }
+    let digits: u64 = 0
+    for k in 0..w.len {
+        if !is_hex(w[k]) { return false }
+        if is_digit(w[k]) { digits += 1 }
+    }
+    if digits == 0 || digits == w.len { return false }
+    w.len >= 8 || digits < w.len - 1 || is_digit(w[w.len - 1])
+}
+
+/// The message with the parts that change from request to request replaced by <id>, <hex>, <n>.
+pub fn shape(text: str) -> str {
+    let s: [u8] = text
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len {
+        if !is_word(s[i]) {
+            out.push_byte(s[i])
+            i += 1
+            continue
+        }
+        if uuid_at(s, i) {
+            out.push_str("<id>")
+            i += 36
+            continue
+        }
+        let end = i
+        while end < s.len && is_word(s[end]) { end += 1 }
+        if hex_word(s[i..end]) {
+            out.push_str("<hex>")
+            i = end
+            continue
+        }
+        while i < end {
+            if !is_digit(s[i]) {
+                out.push_byte(s[i])
+                i += 1
+                continue
+            }
+            // One <n> for 12, 12.5 and 10.0.0.7.
+            while i < s.len && (is_digit(s[i]) || (s[i] == '.' && i + 1 < s.len && is_digit(s[i + 1]))) { i += 1 }
+            out.push_str("<n>")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Grouping treats <hex> and <n> as the same: a random hex value can have only digits in it.
+pub fn shape_key(service: str, shaped: str) -> str {
+    let same = shaped.replace("<hex>", "<n>")
+    "${service}\n${same}"
+}

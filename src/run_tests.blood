@@ -1,0 +1,310 @@
+namespace runut
+
+priv struct Ran { code: u8, out: str, err: str }
+
+/// Runs one command line on in-memory files.
+priv fn go(args: [str], limits: Limits) -> Ran needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Random, std.tasks.Tasks } fails { std.Malformed } {
+    let raw: Vec<std.bytes.Bytes> = [std.bytes.Bytes.from_vec(std.bytes.of_str(a)) for a in args]
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let code = run(raw.view_of(), limits)
+    Ran { code, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
+}
+
+priv fn put_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.write_text(path, text)? }
+
+priv const PLAN: loggen.Plan = loggen.Plan { seed: 7, requests: 3000, pool: 40, lock: 25, cache: 10 }
+
+/// The whole log of each service.
+priv fn logs_of(p: loggen.Plan) -> [std.bytes.Bytes; 4] {
+    let out: [std.bytes.Bytes; 4] = [std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new()]
+    let r = loggen.Rand.new(p)
+    let i: u64 = 0
+    while i < p.requests {
+        let to = std.num.min(i + loggen.BATCH, p.requests)
+        loggen.batch(p, mut r, i, to, mut out)
+        i = to
+    }
+    move out
+}
+
+priv fn put_logs(plan: loggen.Plan) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let logs = logs_of(plan)
+    for k in 0..4u64 { std.sys.Fs.write("${loggen.SERVICES[k]}.log", logs[k].view_of().to_vec())? }
+}
+
+priv const FOUR: [str; 4] = ["gateway.log", "orders.log", "payments.log", "stock.log"]
+priv const JSON_FOUR: [str; 5] = ["--json", "gateway.log", "orders.log", "payments.log", "stock.log"]
+
+/// "count service message" of each group in a --json result.
+priv fn groups_in(json: str) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let c = std.json.Cursor.new(json).field("groups")?
+    while c.next_elem()? is .Some(g) {
+        out.push("${g.field("count")?.as_u64()?} ${g.field("service")?.as_str()?} ${g.field("message")?.as_str()?}")
+    }
+    out
+}
+
+priv fn summary(json: str, name: str) -> u64 fails { std.json.Bad } {
+    std.json.Cursor.new(json).field("summary")?.field(name)?.as_u64()?
+}
+
+test "the three planted failures are found with the right counts" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(PLAN)?
+        let r = go(JSON_FOUR, Limits {})?
+        assert r.code == 0
+        assert groups_in(r.out)? == [
+            "40 payments db pool empty, waited <n>ms",
+            "25 stock lock timeout on sku <hex> after <n>ms",
+            "10 orders price for cart <id> is <n>s old",
+        ]
+        assert summary(r.out, "failed_requests")? == 75
+        assert summary(r.out, "files")? == 4
+        assert summary(r.out, "skipped")? == 0
+    }
+}
+
+test "other field names, Unix milliseconds and no service field give the same result" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { mixed: true, ..PLAN })?
+        let r = go(JSON_FOUR, Limits {})?
+        assert groups_in(r.out)? == [
+            "40 payments db pool empty, waited <n>ms",
+            "25 stock.log lock timeout on sku <hex> after <n>ms",
+            "10 orders price for cart <id> is <n>s old",
+        ]
+        assert r.out.contains("More than one ID field is in use")
+    }
+}
+
+test "the size of a block changes nothing" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { seed, requests: 600, pool: 9, lock: 5, cache: 3 })?
+        let whole = go(JSON_FOUR, Limits {})?
+        assert groups_in(whole.out)?.len() == 3
+        for block in [400u64, 1021, 65_536, 131_072] {
+            assert go(JSON_FOUR, Limits { block })?.out == whole.out
+        }
+    }
+}
+
+test "healthy logs have no failed requests" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { pool: 0, lock: 0, cache: 0, ..PLAN })?
+        let r = go(FOUR, Limits {})?
+        assert r.code == 0
+        assert r.out.starts_with("No failed requests found.\n")
+        assert r.out.contains(" 0 failed requests, 0 failed lines without an ID\n")
+    }
+}
+
+test "stdin gives the same groups and leaves no temp file" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        let logs = logs_of(PLAN)
+        for k in 0..4u64 { std.sys.Stdio.Capture.feed(logs[k].view_of()) }
+        let r = go(["--json"], Limits {})?
+        assert r.code == 0
+        assert groups_in(r.out)?.len() == 3
+        assert summary(r.out, "failed_requests")? == 75
+        assert r.out.contains("\"file\":\"stdin\"")
+        assert std.sys.Fs.list("/tmp")?.len() == 0
+    }
+}
+
+priv const RAM_TMP: str = "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n40 22 0:35 / /tmp rw,nosuid shared:1 - tmpfs tmpfs rw\n"
+
+test "the copy of stdin goes to a disk when /tmp is in memory" {
+    assert place_of(RAM_TMP, "/tmp") == Place.Ram
+    assert place_of(RAM_TMP, "/tmp/deep/er") == Place.Ram
+    assert place_of(RAM_TMP, "/tmpfiles") == Place.Disk
+    assert place_of(RAM_TMP, "/var/tmp") == Place.Disk
+    assert place_of("", "/tmp") == Place.Unknown
+    // Mounted over: the later line counts.
+    assert place_of("${RAM_TMP}41 40 8:2 / /tmp rw - ext4 /dev/sdb1 rw\n", "/tmp") == Place.Disk
+    assert place_of("5 1 0:3 / /my\\040ram rw - tmpfs t rw\n", "/my ram") == Place.Ram
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/proc/self")?
+        std.sys.Fs.make_dir_all("/tmp")?
+        put_file("/proc/self/mountinfo", RAM_TMP)?
+        // Only /tmp exists, so it has to be used, and runut says how much it stores.
+        std.sys.Stdio.Capture.feed_text("{\"level\":\"info\"}\n")
+        assert go([], Limits {})?.out.contains("Piped input was stored in /tmp, which is in memory: 17 bytes.")
+        std.sys.Fs.make_dir_all("/var/tmp")?
+        std.sys.Stdio.Capture.feed_text("{\"level\":\"info\"}\n")
+        assert !go([], Limits {})?.out.contains("Piped input")
+    }
+}
+
+test "empty file" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_file("a.log", "")?
+        let r = go(["a.log"], Limits {})?
+        assert r.code == 0
+        assert r.out == "No failed requests found.\n\n1 file, 0 lines, 0 skipped (not a JSON object), 0 failed requests, 0 failed lines without an ID\n"
+    }
+}
+
+test "broken JSON is skipped and counted" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_file("a.log", "hello\n{\"level\":\"error\"\n\n[1,2]\n{\"time\":1767607200,\"level\":\"error\",\"request_id\":\"a\",\"msg\":\"boom\"}\n{\"cut")?
+        let r = go(["--json", "a.log"], Limits {})?
+        assert summary(r.out, "lines")? == 6
+        assert summary(r.out, "skipped")? == 5
+        assert groups_in(r.out)? == ["1 a.log boom"]
+        assert r.out.contains("\"line\":5")
+    }
+}
+
+test "invalid UTF-8 is skipped, not a crash" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.write("a.log", b"{\"msg\":\"\xff\xfe\"}\n\x00\x80\n")?
+        assert summary(go(["--json", "a.log"], Limits {})?.out, "skipped")? == 2
+    }
+}
+
+test "missing fields" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_file("a.log", "{\"request_id\":\"a\",\"status\":500}\n{\"level\":\"error\",\"msg\":\"who\"}\n{}\n")?
+        let r = go(["a.log"], Limits {})?
+        assert r.out.contains("first problem seen in a.log:\n  (no message)\n")
+        assert r.out.contains("no time")
+        assert r.out.contains("Note: 3 lines with no time field,")
+        assert r.out.ends_with("1 failed request, 1 failed line without an ID\n")
+    }
+}
+
+test "lines out of order are sorted by time" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_file("a.log", r#"{"time":"2026-01-05T10:00:03Z","level":"error","request_id":"x","msg":"third"}
+{"time":"2026-01-05T10:00:01Z","level":"info","request_id":"x","msg":"first"}
+"#)?
+        put_file("b.log", r#"{"time":"2026-01-05T10:00:02Z","level":"warn","request_id":"x","msg":"second"}
+{"time":"bad","level":"error","request_id":"x","msg":"unknown"}
+"#)?
+        let r = go(["a.log", "b.log"], Limits {})?
+        assert r.out.contains("first problem seen in b.log:\n  second\n")
+        let a = r.out.find("  first  a.log:2")?
+        let b = r.out.find("  second  b.log:1")?
+        let c = r.out.find("  third  a.log:1")?
+        let d = r.out.find("  unknown  b.log:2")?
+        assert a < b && b < c && c < d
+        assert r.out.contains("Note: 1 line with a time that cannot be read,")
+    }
+}
+
+test "very long lines" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let long = std.bytes.Bytes.new()
+        for _i in 0..300_000u64 { long.push_byte('x') }
+        let text = long.to_str()?
+        put_file("a.log", "{\"level\":\"error\",\"request_id\":\"1\",\"msg\":\"${text}\"}\n{\"level\":\"error\",\"request_id\":\"2\",\"msg\":\"after\"}\n")?
+        // It fits in a block: used, but cut when shown.
+        let r = go(["--json", "a.log"], Limits {})?
+        assert groups_in(r.out)?.len() == 2
+        assert r.out.len() < 3000
+        // Longer than a block: skipped and reported, and the next line keeps its number.
+        let s = go(["--json", "a.log"], Limits { block: 1000 })?
+        assert groups_in(s.out)? == ["1 a.log after"]
+        assert s.out.contains("1 line longer than 1,000 bytes, skipped.")
+        assert s.out.contains("\"line\":2")
+    }
+}
+
+test "escape codes never reach the output" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_file("a\u{1b}[2J.log", r#"{"level":"error","request_id":"i\u001b[31md","service":"s\u001b]0;t\u0007v","msg":"\u001b[2Jgone\u202e\u009b1m"}
+"#)?
+        for args in [["--all", "a\u{1b}[2J.log"], ["--json", "a\u{1b}[2J.log"]] {
+            let r = go(args, Limits {})?
+            assert r.code == 0
+            assert r.out.contains("gone") && r.out.contains("id") && r.out.contains("sv") && r.out.contains("a.log")
+            for c in r.out.chars() { assert c == 10u32 || (c >= 32u32 && c < 127u32) }
+            assert !r.out.contains("\\u")
+        }
+        let bad = go(["no\u{1b}[31msuch.log"], Limits {})?
+        assert bad.code == 2 && !bad.err.contains("\u{1b}")
+    }
+}
+
+test "no ID field: say so and list the fields" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_file("a.log", "{\"level\":\"error\",\"req\":\"9\",\"msg\":\"boom\"}\n")?
+        let r = go(["a.log"], Limits {})?
+        assert r.code == 0
+        assert r.out.contains("No ID field found") && r.out.contains("Fields seen: level, req, msg.")
+        assert r.out.contains("1 failed line without an ID")
+        assert go(["--id", "req", "a.log"], Limits {})?.out.contains("example 9, 1 line:")
+        assert go(["--id=nope", "a.log"], Limits {})?.out.contains("Looked for: nope.")
+    }
+}
+
+test "limits are reported and the counts stay honest" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(PLAN)?
+        let ids = go(JSON_FOUR, Limits { ids: 20 })?
+        assert ids.out.contains("INCOMPLETE: the limit of 20 failed requests") && ids.out.contains("\"incomplete\":true")
+        assert go(FOUR, Limits { ids: 20 })?.out.contains("at least 20 failed requests")
+        // Fewer timeline lines, same counts.
+        let hits = go(JSON_FOUR, Limits { hits: 50 })?
+        assert groups_in(hits.out)?[0] == "40 payments db pool empty, waited <n>ms"
+        assert hits.out.contains("INCOMPLETE: the limit of 50 kept lines")
+        let groups = go(JSON_FOUR, Limits { groups: 1 })?
+        assert groups_in(groups.out)?.len() == 1
+        assert groups.out.contains("not in any group")
+    }
+}
+
+test "ten groups by default, all with --all" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let text = std.bytes.Bytes.new()
+        for i in 0..12u64 {
+            let c = "abcdefghijkl"[i..i + 1]
+            text.push_str("{\"level\":\"error\",\"request_id\":\"${i}\",\"msg\":\"kind ${c}\"}\n")
+        }
+        put_file("a.log", text.to_str()?)?
+        assert groups_in(go(["--json", "a.log"], Limits {})?.out)?.len() == 10
+        assert groups_in(go(["--json", "--all", "a.log"], Limits {})?.out)?.len() == 12
+        assert go(["a.log"], Limits {})?.out.contains("2 more groups not shown, use --all.")
+    }
+}
+
+test "a long request shows the lines around the first problem" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let text = std.bytes.Bytes.new()
+        for i in 0..100u64 {
+            let level = if i == 60 { "error" } else { "info" }
+            text.push_str("{\"ts\":${1767607200 + i},\"level\":\"${level}\",\"request_id\":\"r\",\"msg\":\"step\"}\n")
+        }
+        put_file("a.log", text.to_str()?)?
+        let r = go(["a.log"], Limits {})?
+        assert r.out.contains("(52 earlier lines not shown)") && r.out.contains("(28 later lines not shown)")
+        assert r.out.contains("> 10:01:00.000") && r.out.contains("a.log:61\n")
+    }
+}
+
+test "wrong use and unreadable files give exit code 2" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_file("a.log", "{}\n")?
+        std.sys.Fs.make_dir_all("dir")?
+        assert go(["--nope"], Limits {})?.code == 2
+        assert go(["--id"], Limits {})?.code == 2
+        assert go(["-", "-"], Limits {})?.code == 2
+        assert go(["a.log", "missing.log"], Limits {})?.code == 2
+        assert go(["dir"], Limits {})?.err == "runut: cannot read dir: it is a folder\n"
+        std.sys.Stdio.Capture.set_tty(true)
+        assert go([], Limits {})?.code == 2
+        assert go(["--help"], Limits {})?.out == HELP
+    }
+}
+
+test "a file given twice is read once" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(PLAN)?
+        let r = go(["--json", "stock.log", "gateway.log", "orders.log", "payments.log", "stock.log"], Limits {})?
+        assert summary(r.out, "files")? == 4
+        assert r.out.contains("1 file given more than once, read once.")
+    }
+}

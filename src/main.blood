@@ -1,0 +1,111 @@
+/// `runut *.log`: finds failed requests in JSON logs, groups them by the first problem seen and
+/// shows one example timeline each. Needs no request ID and no healthy log.
+namespace runut
+
+pub const VERSION: str = "0.1.0"
+
+pub const HELP: str = "usage: runut [--id NAME] [--all] [--json] [FILE...]
+
+Finds failed requests in JSON logs (one object per line), groups them by the
+first problem seen, and shows one example timeline for each group.
+With no FILE, or when FILE is -, it reads standard input.
+
+  --id NAME      the field that holds the request ID (top level)
+  --all          show all groups, not only the 10 biggest
+  --json         print the same data as JSON
+  -h, --help     show this help
+  -V, --version  show the version
+
+Exit code: 0 when it ran, 2 on wrong use or a file that cannot be read.
+"
+
+/// What the command line asks for.
+pub enum Ask {
+    Help,
+    Version,
+    Run { options: Options, paths: Vec<std.path.OsPath> },
+}
+
+pub fn read_args(args: [std.bytes.Bytes]) -> Ask fails { Stop } {
+    let options = Options {}
+    let paths: Vec<std.path.OsPath> = []
+    let only_files = false
+    let i: u64 = 0
+    while i < args.len {
+        let raw: [u8] = args[i].view_of()
+        i += 1
+        if only_files || raw.len == 0 || raw[0] != '-' {
+            paths.push(std.path.OsPath.from_bytes(raw))
+            continue
+        }
+        if std.bytes.eq(raw, "-") {
+            paths.push(std.path.OsPath.from_str("-"))
+            continue
+        }
+        if std.bytes.eq(raw, "--") { only_files = true }
+        else if std.bytes.eq(raw, "-h") || std.bytes.eq(raw, "--help") { return .Help }
+        else if std.bytes.eq(raw, "-V") || std.bytes.eq(raw, "--version") { return .Version }
+        else if std.bytes.eq(raw, "--all") { options.all = true }
+        else if std.bytes.eq(raw, "--json") { options.json = true }
+        else if std.bytes.eq(raw, "--id") {
+            if i == args.len { fail Stop { msg: "--id needs a field name" } }
+            options.id_name = id_name(args[i].view_of())?
+            i += 1
+        } else if std.bytes.starts_with(raw, "--id=") { options.id_name = id_name(raw[5..raw.len])? }
+        else { fail Stop { msg: "unknown option ${clean(std.text.from_utf8_lossy(raw), 60)}, see runut --help" } }
+    }
+    .Run { options, paths }
+}
+
+priv fn id_name(raw: [u8]) -> str fails { Stop } {
+    let name = std.bytes.to_str(raw) ?? fail Stop { msg: "--id is not valid UTF-8" }
+    if name.is_empty() { fail Stop { msg: "--id needs a field name" } }
+    name
+}
+
+/// Runs one command line and returns the exit code.
+pub fn run(args: [std.bytes.Bytes], limits: Limits) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random, std.tasks.Tasks } {
+    try {
+        match read_args(args)? {
+            .Help => std.sys.Stdio.write_out(HELP)?,
+            .Version => std.sys.Stdio.write_out("runut ${VERSION}\n")?,
+            .Run { options, paths } => {
+                let files = move paths
+                if files.len() == 0 {
+                    if std.sys.Stdio.is_tty(0) { fail Stop { msg: "no files given, see runut --help" } }
+                    files.push(std.path.OsPath.from_str("-"))
+                }
+                analyze(files, options, limits)?
+            },
+        }
+        0
+    } catch {
+        Stop { msg } => {
+            std.sys.Stdio.eprintln("runut: ${msg}")
+            2
+        },
+        // The reader of a pipe went away, as in `runut a.log | head`. That is not an error.
+        std.sys.IoError { kind: .BrokenPipe, .. } => 0,
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("runut: cannot write the output: ${kind.message()}")
+            2
+        },
+    }
+}
+
+priv fn analyze(files: Vec<std.path.OsPath>, options: Options, limits: Limits) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random, std.tasks.Tasks } fails { Stop, std.sys.IoError } {
+    let input = open_inputs(files)?
+    defer Input.close(move input)
+    let st = State.new(limits, options.id_name)?
+    scan(input, mut st)?
+    let grouped = group_requests(input, mut st)?
+    let fields: Vec<str> = if st.totals.with_id == 0 { fields_seen(input, limits.block, 40)? } else { [] }
+    print_report(input, mut st, grouped, fields, options)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args_bytes()
+        run(args.view_of(), Limits {})
+    }
+}

@@ -1,0 +1,201 @@
+/// One log line: the few fields runut needs, borrowed from the line itself.
+namespace runut
+
+@derive(Copy, Eq)
+pub enum Level { Missing, Low, Warn, Error, Fatal, Unknown }
+
+@derive(Copy, Eq)
+pub enum When { Missing, Unreadable, At { ns: i64 } }
+
+/// Text fields hold the raw JSON string body, still escaped.
+pub struct Line {
+    pub id: Option<[u8]>,
+    /// Place of the ID field in the list of names, 0 is `request_id` or the --id name.
+    pub id_rank: u64,
+    pub when: When,
+    pub level: Level,
+    pub level_text: [u8],
+    pub status: u64,
+    pub service: Option<[u8]>,
+    pub message: Option<[u8]>,
+}
+
+pub const ID_NAMES: [str; 5] = ["request_id", "requestId", "trace_id", "traceId", "correlation_id"]
+pub const TIME_NAMES: [str; 4] = ["time", "ts", "timestamp", "@timestamp"]
+pub const LEVEL_NAMES: [str; 3] = ["level", "severity", "lvl"]
+
+priv const NO_RANK: u64 = 99
+
+@derive(Copy, Eq)
+priv enum Slot { Other, Id, Time, Level, Message, Service, Status }
+
+priv fn slot_of(key: [u8], id_name: str) -> (Slot, u64) {
+    if !id_name.is_empty() && std.bytes.eq(key, id_name) { return (.Id, 0) }
+    let found: (Slot, u64) = match key.len {
+        2 => if std.bytes.eq(key, "ts") { (.Time, 1) } else { (.Other, 0) },
+        3 => if std.bytes.eq(key, "msg") { (.Message, 0) }
+            else if std.bytes.eq(key, "lvl") { (.Level, 2) }
+            else { (.Other, 0) },
+        4 => if std.bytes.eq(key, "time") { (.Time, 0) } else { (.Other, 0) },
+        5 => if std.bytes.eq(key, "level") { (.Level, 0) } else { (.Other, 0) },
+        6 => if std.bytes.eq(key, "status") { (.Status, 0) } else { (.Other, 0) },
+        7 => if std.bytes.eq(key, "message") { (.Message, 1) }
+            else if std.bytes.eq(key, "service") { (.Service, 0) }
+            else if std.bytes.eq(key, "traceId") { (.Id, 3) }
+            else { (.Other, 0) },
+        8 => if std.bytes.eq(key, "severity") { (.Level, 1) }
+            else if std.bytes.eq(key, "trace_id") { (.Id, 2) }
+            else { (.Other, 0) },
+        9 => if std.bytes.eq(key, "timestamp") { (.Time, 2) }
+            else if std.bytes.eq(key, "requestId") { (.Id, 1) }
+            else { (.Other, 0) },
+        10 => if std.bytes.eq(key, "request_id") { (.Id, 0) }
+            else if std.bytes.eq(key, "@timestamp") { (.Time, 3) }
+            else { (.Other, 0) },
+        14 => if std.bytes.eq(key, "correlation_id") { (.Id, 4) } else { (.Other, 0) },
+        _ => (.Other, 0),
+    }
+    // --id replaces the built-in names, it does not add to them.
+    if !id_name.is_empty() && found.0 == Slot.Id { return (.Other, 0) }
+    found
+}
+
+priv fn same_word(raw: [u8], word: str) -> bool {
+    let w: [u8] = word
+    if raw.len != w.len { return false }
+    for i in 0..w.len {
+        let c = raw[i]
+        let low = if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
+        if low != w[i] { return false }
+    }
+    true
+}
+
+/// `warning` and `critical` are how Python writes warn and fatal.
+priv fn level_of(raw: [u8]) -> Level {
+    if same_word(raw, "info") || same_word(raw, "debug") || same_word(raw, "trace") || same_word(raw, "notice") { return .Low }
+    if same_word(raw, "warn") || same_word(raw, "warning") { return .Warn }
+    if same_word(raw, "error") { return .Error }
+    if same_word(raw, "fatal") || same_word(raw, "critical") { return .Fatal }
+    if raw.len == 0 { .Missing } else { .Unknown }
+}
+
+/// Unix time in seconds or milliseconds. The size tells them apart: both ranges start in 1973,
+/// and a number outside them is not taken as a time.
+pub fn unix_time(raw: [u8]) -> When {
+    let whole: i64 = 0
+    let i: u64 = 0
+    while i < raw.len && raw[i] >= '0' && raw[i] <= '9' {
+        if i >= 14 { return .Unreadable }
+        whole = whole * 10 + (raw[i] - 48u8).to_i64()
+        i += 1
+    }
+    if i == 0 { return .Unreadable }
+    let unit: i64 = if whole >= 100_000_000 && whole < 100_000_000_000 { 1_000_000_000 }
+        else if whole >= 100_000_000_000 && whole < 100_000_000_000_000 { 1_000_000 }
+        else { return .Unreadable }
+    // Past the year 2262 the nanoseconds do not fit.
+    if whole > std.i64.MAX / unit - 1 { return .Unreadable }
+    let ns = whole * unit
+    if i < raw.len {
+        if raw[i] != '.' { return .Unreadable }
+        i += 1
+        if i == raw.len { return .Unreadable }
+        let part = unit / 10
+        while i < raw.len {
+            if raw[i] < '0' || raw[i] > '9' { return .Unreadable }
+            ns += part * (raw[i] - 48u8).to_i64()
+            part = part / 10
+            i += 1
+        }
+    }
+    .At { ns }
+}
+
+priv fn text_time(raw: [u8]) -> When {
+    let all_number = raw.len > 0
+    for c in raw { if (c < '0' || c > '9') && c != '.' { all_number = false; break } }
+    if all_number { return unix_time(raw) }
+    let text = std.json.key_str(raw) ?? return .Unreadable
+    try { When.At { ns: std.time.parse_rfc3339(text)?.ns } } catch { std.Malformed { .. } => When.Unreadable }
+}
+
+priv fn status_of(raw: [u8]) -> u64 {
+    if raw.len == 0 || raw.len > 6 { return 0 }
+    let n: u64 = 0
+    for c in raw {
+        if c < '0' || c > '9' { return 0 }
+        n = n * 10 + (c - 48u8).to_u64()
+    }
+    n
+}
+
+/// Reads one line. `.None` means it is not one whole JSON object.
+pub fn read_line(src: [u8], id_name: str) -> Option<Line> {
+    try { .Some(read_object(src, id_name)?) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
+    let p = std.json.Pull.new(src)
+    p.enter_object()?
+    let none: [u8] = src[0..0]
+    let line = Line {
+        id: .None, id_rank: NO_RANK, when: .Missing, level: .Missing, level_text: none,
+        status: 0, service: .None, message: .None,
+    }
+    let when_rank = NO_RANK
+    let level_rank = NO_RANK
+    let message_rank = NO_RANK
+    while p.next_field_key()? is .Some(key) {
+        let (slot, rank) = slot_of(key, id_name)
+        if slot == Slot.Other {
+            p.skip_value()?
+            continue
+        }
+        let kind = p.peek_kind()?
+        let is_text = kind is .Str
+        if !is_text && !(kind is .Number) {
+            p.skip_value()?
+            continue
+        }
+        // Slices of `src` instead of the parser's own views, so they can be kept in `line`.
+        let from = p.offset()
+        p.skip_value()?
+        let raw = if is_text { src[from + 1..p.offset() - 1] } else { src[from..p.offset()] }
+        match slot {
+            .Id => if raw.len > 0 && rank < line.id_rank {
+                line.id = .Some(raw)
+                line.id_rank = rank
+            },
+            .Time => {
+                let when = if is_text { text_time(raw) } else { unix_time(raw) }
+                if when is .At {
+                    if rank < when_rank {
+                        line.when = when
+                        when_rank = rank
+                    }
+                } else if when_rank == NO_RANK { line.when = .Unreadable }
+            },
+            .Level => if rank < level_rank {
+                line.level = if is_text { level_of(raw) } else { .Unknown }
+                line.level_text = raw
+                level_rank = rank
+            },
+            .Message => if is_text && rank < message_rank {
+                line.message = .Some(raw)
+                message_rank = rank
+            },
+            .Service => if is_text && raw.len > 0 { line.service = .Some(raw) },
+            .Status => line.status = status_of(raw),
+            .Other => (),
+        }
+    }
+    if !p.at_end() { fail std.json.Bad { at: p.offset(), expected: "end of line", found: .Missing } }
+    line
+}
+
+pub fn Line.failed(l: Line) -> bool { l.level == Level.Error || l.level == Level.Fatal || l.status >= 500 }
+pub fn Line.problem(l: Line) -> bool { l.level == Level.Warn || Line.failed(l) }
+
+/// The unescaped text of a raw JSON string body.
+pub fn unescape(raw: [u8]) -> str { std.json.key_str(raw) ?? "" }

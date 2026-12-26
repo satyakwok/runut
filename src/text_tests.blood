@@ -1,0 +1,45 @@
+namespace runut
+
+test "clean removes escape codes and control characters" {
+    assert clean("\u{1b}[31mred\u{1b}[0m text", 100) == "red text"
+    assert clean("a\u{1b}]0;new title\u{7}b", 100) == "ab"
+    assert clean("a\u{1b}]8;;http://x\u{1b}\\link", 100) == "alink"
+    assert clean("a\u{1b}(Bb\u{1b}cc", 100) == "abc"
+    assert clean("bell\u{7} back\u{8} del\u{7f} nul\u{0}", 100) == "bell back del nul"
+    assert clean("c1 \u{9b}31mred", 100) == "c1 red"
+    assert clean("line one\r\nline two\tend", 100) == "line one line two end"
+}
+
+test "clean does not let a broken escape hide the rest" {
+    assert clean("x\u{1b}]never closed", 100) == "xnever closed"
+    assert clean("x\u{1b}[31", 100) == "x"
+    assert clean("x\u{1b}", 100) == "x"
+}
+
+test "clean removes characters that reorder or hide text" {
+    assert clean("ab\u{202e}cd\u{200b}ef\u{2066}g\u{feff}", 100) == "abcdefg"
+    assert clean("harga naik, déjà vu, 日本", 100) == "harga naik, déjà vu, 日本"
+}
+
+test "clean cuts between characters" {
+    assert clean("abcdef", 3) == "abc..."
+    assert clean("日本語", 4) == "日..."
+    assert clean("abc", 3) == "abc"
+}
+
+test "shape replaces ids, hex values and numbers" {
+    assert shape("cart 60b890ff-ce30-49e9-aaba-09b1f2fb545f gone") == "cart <id> gone"
+    assert shape("sku 8f869544 and 0xFF") == "sku <hex> and <hex>"
+    assert shape("waited 474ms, 12.5% of 10.0.0.7:5432") == "waited <n>ms, <n>% of <n>:<n>"
+    assert shape("trace 4bf92f3577b34da6a3ce929d0e0e4736") == "trace <hex>"
+    assert shape("order-123 user42 10240b") == "order-<n> user<n> <n>b"
+    assert shape("sku 1234567a") == "sku <hex>"
+    assert shape("add beef to facade") == "add beef to facade"
+    assert shape("ends with 5.") == "ends with <n>."
+    assert shape("") == ""
+}
+
+test "a hex value with only digits stays in the same group" {
+    assert shape("sku 12345678") == "sku <n>"
+    assert shape_key("stock", shape("sku 12345678")) == shape_key("stock", shape("sku 8f869544"))
+}
