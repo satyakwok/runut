@@ -1,0 +1,6 @@
+/// Makes test logs from a fixed seed: 4 services and 3 planted failures with known counts.
+Package {
+    name: "loggen"
+    version: "0.1.0"
+    entry: "loggen.main"
+}

@@ -1,0 +1,192 @@
+/// Four services (gateway, orders, payments, stock) log the same requests. Three failures are
+/// planted. In each one the service that breaks first is not the loudest one:
+///
+/// - pool:  payments warns that its database pool is empty, then payments, orders and gateway fail.
+/// - lock:  stock fails on a lock, then orders and gateway fail.
+/// - cache: orders warns about an old price, then only gateway fails, with status 504 and level info.
+namespace loggen
+
+@derive(Copy)
+pub struct Plan {
+    pub seed: u64,
+    pub requests: u64,
+    pub pool: u64,
+    pub lock: u64,
+    pub cache: u64,
+    /// Every service names its fields in its own way, and orders writes Unix milliseconds.
+    pub mixed: bool = false,
+    /// Start of the logs, Unix milliseconds. 2026-01-05T10:00:00Z.
+    pub start_ms: u64 = 1_767_607_200_000,
+}
+
+pub const SERVICES: [str; 4] = ["gateway", "orders", "payments", "stock"]
+/// Requests made in one go; lines are sorted by time inside one batch.
+pub const BATCH: u64 = 2000
+
+@derive(Copy, Eq)
+priv enum Fault { None, Pool, Lock, Cache }
+
+priv struct Entry { ms: u64, order: u64, service: u64, level: str, message: str, status: u64, id: u64 }
+
+/// SplitMix64: the same seed gives the same logs on every machine.
+@derive(Copy)
+pub struct Rand { priv state: u64 }
+
+@overflow(wrap)
+priv fn Rand.next(mut r: Rand) -> u64 {
+    r.state = r.state + 0x9e3779b97f4a7c15u64
+    let z = r.state
+    z = (z ^ (z >> 30u64)) * 0xbf58476d1ce4e5b9u64
+    z = (z ^ (z >> 27u64)) * 0x94d049bb133111ebu64
+    z ^ (z >> 31u64)
+}
+
+priv fn Rand.below(mut r: Rand, n: u64) -> u64 { r.next() % n }
+
+pub fn Rand.new(p: Plan) -> Rand { Rand { state: p.seed } }
+
+priv fn hex(x: u64, width: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_hex(x & (if width == 16 { std.u64.MAX } else { (1u64 << (width * 4)) - 1 }), width, std.enc.Case.Lower)
+    b.to_str() ?? ""
+}
+
+/// The failures start after the first third of the requests and are spread evenly after that.
+priv fn fault_of(p: Plan, i: u64) -> Fault {
+    let from = p.requests / 3
+    if i < from { return .None }
+    let span = p.requests - from
+    let total = p.pool + p.lock + p.cache
+    if total == 0 { return .None }
+    let k = i - from
+    let n = k * total / span
+    if k > 0 && (k - 1) * total / span == n { return .None }
+    // Slot n of `total`: take the kinds in turn until each one is used up.
+    let left: [u64; 3] = [p.pool, p.lock, p.cache]
+    let slot = n * 7919 % total
+    if slot < left[0] { .Pool } else if slot < left[0] + left[1] { .Lock } else { .Cache }
+}
+
+priv fn request(p: Plan, i: u64, mut r: Rand, mut out: Vec<Entry>) {
+    let id = r.next()
+    let t = p.start_ms + i * 5 + r.below(4)
+    let order: u64 = 0
+    let cart = "${hex(r.next(), 8)}-${hex(r.next(), 4)}-4${hex(r.next(), 3)}-a${hex(r.next(), 3)}-${hex(r.next(), 12)}"
+    let user = r.below(90000) + 1000
+    let fault = fault_of(p, i)
+    put(mut out, mut order, t, 0, "info", "POST /checkout from user ${user}", 0, id)
+    t += r.below(3) + 1
+    put(mut out, mut order, t, 1, "info", "order started for cart ${cart}", 0, id)
+    t += r.below(5) + 1
+    if fault == Fault.Cache { put(mut out, mut order, t, 1, "warn", "price for cart ${cart} is ${r.below(900) + 60}s old", 0, id) }
+    put(mut out, mut order, t, 3, "info", "reserve sku ${hex(r.next(), 8)} x${r.below(5) + 1}", 0, id)
+    t += r.below(9) + 1
+    if fault == Fault.Lock {
+        put(mut out, mut order, t + 200, 3, "error", "lock timeout on sku ${hex(r.next(), 8)} after ${r.below(50) + 200}ms", 0, id)
+        put(mut out, mut order, t + 203, 1, "error", "reserve failed for cart ${cart}", 0, id)
+        put(mut out, mut order, t + 205, 0, "error", "upstream orders returned 500", 502, id)
+        put(mut out, mut order, t + 206, 0, "error", "POST /checkout failed for user ${user}", 502, id)
+        return
+    }
+    put(mut out, mut order, t, 3, "info", "reserved in ${r.below(9) + 1}ms", 0, id)
+    t += r.below(4) + 1
+    put(mut out, mut order, t, 2, "info", "charge ${r.below(900) + 5}.${r.below(90) + 10} EUR", 0, id)
+    if fault == Fault.Pool {
+        put(mut out, mut order, t + 300, 2, "warn", "db pool empty, waited ${r.below(200) + 300}ms", 0, id)
+        put(mut out, mut order, t + 800, 2, "error", "charge failed: no db connection", 0, id)
+        put(mut out, mut order, t + 802, 1, "error", "payment call failed for cart ${cart}", 0, id)
+        put(mut out, mut order, t + 804, 0, "error", "upstream orders returned 500", 502, id)
+        put(mut out, mut order, t + 805, 0, "error", "POST /checkout failed for user ${user}", 502, id)
+        return
+    }
+    // A slow query on a request that works. It must not be reported.
+    if fault == Fault.None && r.below(200) == 0 { put(mut out, mut order, t + 2, 2, "warn", "slow query took ${r.below(400) + 100}ms", 0, id) }
+    t += r.below(20) + 5
+    put(mut out, mut order, t, 2, "info", "charged in ${r.below(20) + 5}ms", 0, id)
+    put(mut out, mut order, t + 2, 1, "info", "order done for cart ${cart}", 0, id)
+    if fault == Fault.Cache {
+        put(mut out, mut order, t + 900, 0, "info", "POST /checkout done", 504, id)
+        return
+    }
+    put(mut out, mut order, t + 4, 0, "info", "POST /checkout done in ${r.below(40) + 10}ms", 200, id)
+}
+
+priv fn put(mut out: Vec<Entry>, mut order: u64, ms: u64, service: u64, level: str, message: str, status: u64, id: u64) {
+    out.push(Entry { ms, order: id ^ order, service, level: level.clone(), message: message.clone(), status, id })
+    order += 1
+}
+
+priv fn write_entry(p: Plan, e: Entry, mut out: std.bytes.Bytes) {
+    let time = std.time.format_rfc3339(std.time.Timestamp { ns: e.ms.to_i64() * 1_000_000 })
+    let id = "${hex(e.id, 16)}"
+    let kind = if p.mixed { e.service } else { 0u64 }
+    let w = std.json.Writer.new()
+    w.object() { mut w =>
+        match kind {
+            1 => {
+                w.field_u64("ts", e.ms)
+                w.field_str("severity", if e.level == "warn" { "WARN" } else if e.level == "error" { "ERROR" } else { "INFO" })
+                w.field_str("requestId", id)
+            },
+            2 => {
+                w.field_str("trace_id", id)
+                w.field_str("@timestamp", time)
+                w.field_str("lvl", e.level)
+            },
+            3 => {
+                w.field_str("timestamp", time)
+                w.field_str("level", e.level)
+                w.field_str("correlation_id", id)
+            },
+            _ => {
+                w.field_str("time", time)
+                w.field_str("level", e.level)
+                w.field_str("request_id", id)
+            },
+        }
+        // In the mixed logs stock has no service field, so the file name is used.
+        if !(p.mixed && e.service == 3) { w.field_str("service", SERVICES[e.service]) }
+        w.field_str(if kind % 2 == 1 { "message" } else { "msg" }, e.message)
+        if e.status > 0 { w.field_u64("status", e.status) }
+    }
+    out.push_bytes(w.view_of())
+    out.push_byte('\n')
+}
+
+/// Appends the lines of requests `from..to` to `out`, one buffer per service.
+pub fn batch(p: Plan, mut r: Rand, from: u64, to: u64, mut out: [std.bytes.Bytes; 4]) {
+    let entries: Vec<Entry> = []
+    for i in from..to { request(p, i, mut r, mut entries) }
+    entries.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.ms != b.ms { a.ms.cmp(b.ms) } else { a.order.cmp(b.order) } }
+    for e in entries { write_entry(p, e, mut out[e.service]) }
+}
+
+/// `loggen DIR SEED REQUESTS POOL LOCK CACHE [mixed]` writes gateway.log, orders.log,
+/// payments.log and stock.log to DIR, which must exist.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 6 {
+            std.sys.Stdio.eprintln("usage: loggen DIR SEED REQUESTS POOL LOCK CACHE [mixed]")
+            return 2
+        }
+        let n: Vec<u64> = [std.num.parse_u64(a) ?? 0 for a in args.view_of()[1..6]]
+        let p = Plan { seed: n[0], requests: n[1], pool: n[2], lock: n[3], cache: n[4], mixed: args.contains("mixed") }
+        for s in SERVICES { std.sys.write_text("${args[0]}/${s}.log", "")? }
+        let r = Rand.new(p)
+        let out: [std.bytes.Bytes; 4] = [std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new()]
+        let i: u64 = 0
+        while i < p.requests {
+            let to = std.num.min(i + BATCH, p.requests)
+            batch(p, mut r, i, to, mut out)
+            for k in 0..4u64 {
+                let fd = std.sys.Fs.open("${args[0]}/${SERVICES[k]}.log", .Append)?
+                defer std.sys.Fs.close_quiet(move fd)
+                std.sys.Fs.write_all(fd, out[k].view_of())?
+                out[k].clear()
+            }
+            i = to
+        }
+        0
+    }
+}
