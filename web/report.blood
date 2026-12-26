@@ -13,18 +13,25 @@ pub fn sample() -> Vec<File> {
     [File { name: "${loggen.SERVICES[k]}.log", data: out[k].view_of().to_vec() } for k in 0..4u64]
 }
 
+// A small gzip file can hold more than the memory of the page. This much takes some seconds.
+priv const UNPACKED_MAX: u64 = 500_000_000
+
 /// What runut prints for these files. They are only kept in memory.
 pub fn report(move files: Vec<File>, options: [str]) -> str {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
         try {
             let args: Vec<std.bytes.Bytes> = [std.bytes.Bytes.from_vec(std.bytes.of_str(o)) for o in options]
+            // runut unpacks gzip files into a temp file. With this list of disks it adds no note about that.
+            std.sys.Fs.make_dir_all("/tmp")?
+            std.sys.Fs.make_dir_all("/proc/self")?
+            std.sys.write_text("/proc/self/mountinfo", "1 1 0:1 / / rw - memfs memfs rw\n")?
             for f in move files {
                 let File { name, data } = move f
                 let path = free_name(name)?
                 args.push(std.bytes.Bytes.from_vec(std.bytes.of_str(path)))
                 std.sys.Fs.write(path, data)?
             }
-            let _ = runut.run(args.view_of(), runut.Limits {})
+            let _ = runut.run(args.view_of(), runut.Limits { copy: UNPACKED_MAX })
             "${std.sys.Stdio.Capture.stdout_text()?}${std.sys.Stdio.Capture.stderr_text()?}"
         } catch {
             std.sys.IoError { kind, .. } => "runut: ${kind.message()}\n",

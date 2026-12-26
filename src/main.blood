@@ -88,7 +88,7 @@ pub fn run(args: [std.bytes.Bytes], limits: Limits) -> u8 needs { std.sys.Fs, st
 }
 
 priv fn analyze(files: Vec<std.path.OsPath>, options: Options, limits: Limits) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random, std.tasks.Tasks } fails { Stop, std.sys.IoError } {
-    let input = open_inputs(files)?
+    let input = open_inputs(files, limits.copy)?
     defer Input.close(move input)
     let st = State.new(limits, options.id_name, options.keep_warnings)?
     scan(input, mut st)?

@@ -64,3 +64,10 @@ test "the report reads files with the same name, a name like an option, and no l
     assert out.contains("3 files, 3 lines")
     assert report([File { name: "x.png", data: [0x89, 0, 255, 10, 13] }], []).contains("0 failed requests")
 }
+
+test "the report reads gzip files like plain ones" {
+    let line = std.bytes.of_str("{\"level\":\"error\",\"request_id\":\"abcdefgh12\",\"msg\":\"x\"}\n")
+    let plain = report([File { name: "a.log", data: line.clone() }], [])
+    let packed = report([File { name: "a.log.gz", data: std.compress.gzip.compress(line) }], [])
+    assert plain.contains("1 failed request") && packed.replace("a.log.gz", "a.log") == plain
+}

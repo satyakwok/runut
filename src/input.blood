@@ -20,6 +20,7 @@ pub linear struct Input {
     pub sources: Vec<Source>,
     pub copy: Option<std.os.Fd>,
     pub copy_len: u64,
+    pub copy_max: u64,
     pub copy_dir: str,
     pub copy_place: Place,
     pub repeated: u64,
@@ -117,43 +118,83 @@ priv fn open_copy(mut input: Input) needs { std.sys.Fs, std.sys.Env, std.sys.Ran
             }
         }
     }
-    fail Stop { msg: "cannot make a temp file for piped input; set TMPDIR to a folder you can write to" }
+    fail Stop { msg: "cannot make a temp file for piped or gzip input; set TMPDIR to a folder you can write to" }
 }
 
 priv const COPY_CHUNK: u64 = 1_048_576
 
-// Everything is read twice, and a stream can only be read once.
-priv fn copy_stream(mut input: Input, from: Option<std.path.OsPath>, shown: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } fails { Stop } {
+// Everything is read twice, and a stream or a gzip file can only be read once.
+priv fn copy_stream(mut input: Input, from: Option<std.path.OsPath>, shown: str, service: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } fails { Stop } {
     open_copy(mut input)?
     let base = input.copy_len
-    let chunk = std.bytes.Bytes.with_capacity(COPY_CHUNK + std.sys.READ_SPARE)
     try {
-        match from {
-            .None => while std.sys.Stdio.read_in(mut chunk)? > 0 { save(mut input, mut chunk)? },
-            .Some(path) => {
-                let fd = std.sys.Fs.open_os(path, .Read)?
-                defer std.sys.Fs.close_quiet(move fd)
-                while std.sys.Fs.read_some(fd, mut chunk)? > 0 { save(mut input, mut chunk)? }
-            },
+        let fd: Option<std.os.Fd> = match from {
+            .Some(path) => .Some(std.sys.Fs.open_os(path, .Read)?),
+            .None => .None,
         }
+        defer close_source(move fd)
+        copy_all(mut input, fd)?
     } catch {
         std.sys.IoError { kind, .. } => fail Stop { msg: "cannot copy ${shown} to a temp file in ${input.copy_dir}: ${kind.message()}" },
+        std.compress.gzip.Error.Truncated => fail Stop { msg: "cannot read ${shown}: the gzip data is cut off" },
+        TooBig { .. } => fail Stop { msg: "cannot read ${shown}: the unpacked logs are larger than ${commas(input.copy_max)} bytes, the limit here" },
+        _ => fail Stop { msg: "cannot read ${shown}: the gzip data is damaged" },
     }
     input.sources.push(Source {
-        path: std.path.OsPath.new(), shown: shown.clone(), service: shown.clone(),
+        path: std.path.OsPath.new(), shown: shown.clone(), service: service.clone(),
         base, len: input.copy_len - base, copied: true,
     })
 }
 
-priv fn save(mut input: Input, mut chunk: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if input.copy is .Some(fd) { std.sys.Fs.write_all(fd, chunk.view_of())? }
-    input.copy_len += chunk.len()
-    chunk.clear()
+priv fn is_gzip(start: [u8]) -> bool { std.bytes.starts_with(start, b"\x1f\x8b") }
+
+priv fn read_more(fd: Option<std.os.Fd>, mut chunk: std.bytes.Bytes) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if fd is .Some(file) { std.sys.Fs.read_some(file, mut chunk)? } else { std.sys.Stdio.read_in(mut chunk)? }
 }
 
-pub fn open_inputs(paths: Vec<std.path.OsPath>) -> Input needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } fails { Stop } {
+priv fn copy_all(mut input: Input, fd: Option<std.os.Fd>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.compress.gzip.Error, TooBig } {
+    let chunk = std.bytes.Bytes.with_capacity(COPY_CHUNK + std.sys.READ_SPARE)
+    // A pipe can give one byte at a time.
+    while chunk.len() < 2 && read_more(fd, mut chunk)? > 0 {}
+    if !is_gzip(chunk.view_of()) {
+        while chunk.len() > 0 {
+            save(mut input, chunk.view_of())?
+            chunk.clear()
+            let _ = read_more(fd, mut chunk)?
+        }
+        return
+    }
+    let gzip = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let out: Vec<u8> = []
+    while chunk.len() > 0 {
+        // The first call takes the whole chunk, the next ones only give more output.
+        while gzip.push_bounded(chunk.view_of(), COPY_CHUNK, mut out)?.1 > 0 {
+            chunk.clear()
+            save(mut input, out.view_of())?
+            out.clear()
+        }
+        chunk.clear()
+        let _ = read_more(fd, mut chunk)?
+    }
+    while !gzip.is_finished() {
+        let _ = gzip.finish_bounded(COPY_CHUNK, mut out)?
+        save(mut input, out.view_of())?
+        out.clear()
+    }
+}
+
+@derive(Copy)
+priv struct TooBig {}
+
+priv fn save(mut input: Input, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, TooBig } {
+    if bytes.len > input.copy_max - input.copy_len { fail TooBig {} }
+    if input.copy is .Some(fd) { std.sys.Fs.write_all(fd, bytes)? }
+    input.copy_len += bytes.len
+}
+
+pub fn open_inputs(paths: Vec<std.path.OsPath>, copy_max: u64) -> Input needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } fails { Stop } {
     let input = Input {
-        sources: [], copy: .None, copy_len: 0, copy_dir: "", copy_place: .Unknown, repeated: 0,
+        sources: [], copy: .None, copy_len: 0, copy_max, copy_dir: "", copy_place: .Unknown, repeated: 0,
     }
     errdefer Input.close(move input)
     let seen: Vec<std.sys.FileId> = []
@@ -162,7 +203,7 @@ pub fn open_inputs(paths: Vec<std.path.OsPath>) -> Input needs { std.sys.Fs, std
         if path.is_dash() {
             if stdin_done { fail Stop { msg: "'-' (stdin) is given twice" } }
             stdin_done = true
-            copy_stream(mut input, .None, "stdin")?
+            copy_stream(mut input, .None, "stdin", "stdin")?
             continue
         }
         let shown = clean(path.to_str_lossy(), 4096)
@@ -171,13 +212,15 @@ pub fn open_inputs(paths: Vec<std.path.OsPath>) -> Input needs { std.sys.Fs, std
         }
         if st.kind is .Dir { fail Stop { msg: "cannot read ${shown}: it is a folder" } }
         if !(st.kind is .File) {
-            copy_stream(mut input, .Some(path.clone()), shown)?
+            copy_stream(mut input, .Some(path.clone()), shown, shown)?
             continue
         }
         // Open it now, so a file without read permission stops the run before any work.
+        let start = std.bytes.Bytes.with_capacity(2 + std.sys.READ_SPARE)
         try {
             let fd = std.sys.Fs.open_os(path, .Read)?
-            std.sys.Fs.close_quiet(move fd)
+            defer std.sys.Fs.close_quiet(move fd)
+            let _ = std.sys.Fs.read_at(fd, 0, 2, mut start)?
         } catch { std.sys.IoError { kind, .. } => fail Stop { msg: "cannot read ${shown}: ${kind.message()}" } }
         if st.file_id() is .Some(id) {
             if seen.contains(id) {
@@ -187,6 +230,10 @@ pub fn open_inputs(paths: Vec<std.path.OsPath>) -> Input needs { std.sys.Fs, std
             seen.push(id)
         }
         let leaf = if path.file_name() is .Some(name) { clean(std.text.from_utf8_lossy(name), TEXT_MAX) } else { shown.clone() }
+        if is_gzip(start.view_of()) {
+            copy_stream(mut input, .Some(path.clone()), shown, leaf.strip_suffix(".gz") ?? leaf)?
+            continue
+        }
         input.sources.push(Source { path: path.clone(), shown, service: leaf, base: 0, len: st.len, copied: false })
     }
     move input

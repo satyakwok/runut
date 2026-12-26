@@ -1,6 +1,5 @@
 namespace runut
 
-@derive(Copy)
 pub struct Limits {
     pub block: u64 = 16_777_216,
     pub ids: u64 = 500_000,
@@ -10,6 +9,8 @@ pub struct Limits {
     pub seen: u64 = 500_000,
     pub pairs: u64 = 1_000_000,
     pub warns: u64 = 1_000_000,
+    // Bytes in the temp file. The website sets it, because there the file is in memory.
+    pub copy: u64 = std.u64.MAX,
 }
 
 pub const ID_MAX: u64 = 200
@@ -67,7 +68,7 @@ pub fn State.new(limits: Limits, id_name: str, keep_warnings: bool) -> State nee
     let key = std.crypto.SipKey.random() ?? fail Stop { msg: "cannot get random bytes from the system" }
     State {
         key, no_id: Grouped.new(key), judge: Judge.new(key, !keep_warnings), first_any: [],
-        limits, id_name: id_name.clone(), totals: Totals {}, ids: std.SecureMap.with_key(key), id_bytes: 0, ids_lost: 0,
+        limits: limits.clone(), id_name: id_name.clone(), totals: Totals {}, ids: std.SecureMap.with_key(key), id_bytes: 0, ids_lost: 0,
         hits: [], hits_lost: 0, first: [], counts: [], changed: false,
     }
 }
