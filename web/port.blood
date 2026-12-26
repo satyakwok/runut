@@ -1,0 +1,60 @@
+/// The functions that wasm.js calls. A result is one number: its length and its address.
+namespace web
+
+priv shareable extern service View {
+    fn bytes(data: [u8]) -> u64 = "rn_u8"
+}
+
+@export("rn_u8")
+pub fn u8_span(ptr: std.ffi.Ptr<u8>, len: std.ffi.CSize) -> u64 { (len.to_u64() << 32) | (ptr.raw() & 0xffff_ffff) }
+
+priv struct Slot { app: App, input: Vec<u8>, files: Vec<File>, output: str }
+
+@export("rn_open")
+pub fn open() -> u64 { std.hot.box_new(Slot { app: App {}, input: [], files: [], output: "" }) }
+
+/// Room for `len` bytes of input for the next call.
+@export("rn_in")
+pub fn inbox(h: u64, len: u32) -> u64 needs { View } {
+    let .Some(s) = std.hot.try_box_take<Slot>(h) else { return 0 }
+    s.input.resize_u8(len.to_u64(), 0)
+    let span = View.bytes(s.input.view_of())
+    std.hot.box_put(h, move s)
+    span
+}
+
+/// Input: the event, a space and its argument. Output: ops as JSON.
+@export("rn_event")
+pub fn event(h: u64) -> u64 needs { View } {
+    let .Some(s) = std.hot.try_box_take<Slot>(h) else { return 0 }
+    let text = std.text.from_utf8_lossy(s.input.view_of())
+    let cut = text.find(" ") ?? text.len()
+    let ops = s.app.event(text[0..cut], text[std.num.min(cut + 1, text.len())..text.len()])
+    s.output = std.json.encode(ops.list)
+    let span = View.bytes(s.output)
+    std.hot.box_put(h, move s)
+    span
+}
+
+/// Input: the bytes of a file, then its name.
+@export("rn_file")
+pub fn file(h: u64, name_len: u32) {
+    let .Some(s) = std.hot.try_box_take<Slot>(h) else { return }
+    let data = std.mem.replace(mut s.input, [])
+    let end = data.len() - std.num.min(name_len.to_u64(), data.len())
+    let name = std.text.from_utf8_lossy(data.view_of()[end..data.len()])
+    data.truncate(end)
+    s.files.push(File { name, data })
+    std.hot.box_put(h, move s)
+}
+
+/// With no files it reads the sample.
+@export("rn_run")
+pub fn go(h: u64) -> u64 needs { View } {
+    let .Some(s) = std.hot.try_box_take<Slot>(h) else { return 0 }
+    let files = std.mem.replace(mut s.files, [])
+    s.output = report(if files.len() == 0 { sample() } else { move files }, [])
+    let span = View.bytes(s.output)
+    std.hot.box_put(h, move s)
+    span
+}

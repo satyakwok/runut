@@ -1,0 +1,13 @@
+/// Writes the website: `blood run site.main -- OUT_DIR`, from the root of the repo.
+Package {
+    name: "site"
+    entry: "site.main"
+    deps: [
+        Dep { name: "web", source: .Path { path: "../web" }, caps: [.Env, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+    ]
+    caps: [.Env, .Fs, .Random, .Scheduler, .Stdio]
+}

@@ -1,0 +1,119 @@
+namespace site
+
+priv const URL: str = "https://runut.satyakwok.dev/"
+priv const REPO: str = "https://github.com/satyakwok/runut"
+priv const TITLE: str = "runut: finds where failed requests first went wrong"
+priv const ABOUT: str = "Finds where failed requests first went wrong in your JSON or logfmt logs. Try it in your browser."
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+
+pub fn page(install: str) -> str fails { Wrong } {
+    let text = web.report(web.sample(), [])
+    let json = web.report(web.sample(), ["--json"])
+    let whole = try { std.json.decode<Report>(json)? } catch { e => fail Wrong { msg: "the JSON of runut has changed: ${e.format()}" } }
+    let shown = try { std.json.decode<ShownReport>(json)? } catch { e => fail Wrong { msg: "the JSON of runut has changed: ${e.format()}" } }
+    let main = html.Html.concat([hero(install, paper(whole)?), slider(), output(text_output(text), json_output(shown)), try_it(), numbers(), limits()])
+    let doc = try { html.strict"""
+        <!DOCTYPE html>
+        <html lang="en"><head><meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="$POLICY">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>$TITLE</title>
+        <meta name="description" content="$ABOUT">
+        <meta name="theme-color" content="#0b0a0a">
+        <meta property="og:type" content="website">
+        <meta property="og:url" content="$URL">
+        <meta property="og:title" content="$TITLE">
+        <meta property="og:description" content="$ABOUT">
+        <meta property="og:image" content="${URL}preview.png">
+        <meta property="og:image:width" content="1200">
+        <meta property="og:image:height" content="630">
+        <meta name="twitter:card" content="summary_large_image">
+        <link rel="canonical" href="$URL">
+        <link rel="icon" href="favicon.svg" type="image/svg+xml">
+        <link rel="apple-touch-icon" href="icon-180.png">
+        <link rel="stylesheet" href="style.css">
+        <script src="boot.js"></script>
+        </head><body>
+        <svg class="filters" width="0" height="0" aria-hidden="true"><filter id="rough" x="-5%" y="-20%" width="110%" height="140%"><feTurbulence type="fractalNoise" baseFrequency=".035 .11" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="7" xChannelSelector="R" yChannelSelector="G"/></filter><filter id="edge"><feTurbulence type="fractalNoise" baseFrequency=".07" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="3.5" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+        <main>
+        $main
+        <footer><p>your log files are read, never changed.</p><p>written in Blood by Satya Kwok</p></footer>
+        </main></body></html>
+        """? } catch { e => fail Wrong { msg: "the page is not valid: $e" } }
+    doc.into_str()
+}
+
+priv fn hero(install: str, paper: html.Html) -> html.Html {
+    html"""
+        <button id="sound" class="js-only" type="button" aria-pressed="true" data-on="click:sound"><i aria-hidden="true"><u></u><u></u><u></u><u></u></i>sound</button>
+        <section class="hero">
+        <div><h1 class="name"><svg viewBox="0 0 44 80" aria-hidden="true"><path d="M30 78V54C30 40 14 42 14 26" fill="none" stroke="currentColor" stroke-width="9"/><circle cx="14" cy="16" r="14" fill="currentColor"/></svg>runut</h1>
+        <p class="say">finds where failed requests <span class="k">FIRST WENT WRONG</span> in your logs. you don't need to know any ID, or have a healthy log to compare with.</p>
+        <p>made for JSON and logfmt logs.</p>
+        <button class="cmd js-only" type="button" data-on="click:go"><code>$$ runut <span>*.log</span></code><em>run</em></button>
+        <div class="install"><p>install ${web.VERSION} on Linux <button id="copy" class="js-only" type="button" data-on="click:copy" aria-live="polite">copy</button></p>
+        <pre id="install" tabindex="0">$install</pre></div>
+        <p><a href="$REPO">GitHub</a> <a href="$REPO#build-from-source">other systems</a></p></div>
+        <div class="scene" id="scene" role="img" aria-label="A folded printed log opens. A red thread runs from the last error back to the first problem: payments, db pool empty."><div class="tilt">$paper</div></div>
+        </section>
+        """
+}
+
+priv fn slider() -> html.Html {
+    let now = web.STEPS[web.FIRST_STEP]
+    let plates = html.each(web.PLATES[0..4]) { p => html"""
+        <div id="$p" class="${web.plate_class(web.FIRST_STEP, p)}">$p</div>
+        """ }
+    let steps = html.each(web.STEPS[0..6]) { s => html"""
+        <li><span class="k">${s.time}</span> ${s.text}</li>
+        """ }
+    html"""
+        <section class="ex"><div><h2>Last error, first problem</h2><p>the user gets a 502 from the gateway. it started in payments, half a second before the first error.</p></div>
+        <div class="two"><div class="iso" aria-hidden="true"><div class="stack3">$plates</div></div>
+        <div class="js-only"><output for="time"><span class="k" id="say-time">${now.time}</span><span id="say-text">${now.text}</span></output><input id="time" type="range" min="0" max="100" value="${web.FIRST_STEP * 20}" step="1" aria-label="Time in the request" aria-valuetext="${now.time} ${now.text}" data-on="input:slide change:settle keydown:key"><div class="ends"><span>10:00:00.503</span><span>drag</span><span>01.317</span></div></div>
+        <ol class="steps no-js">$steps</ol></div>
+        </section>
+        """
+}
+
+priv fn output(text: html.Html, json: html.Html) -> html.Html {
+    html"""
+        <section class="ex"><div><h2>One command</h2><p>one group per first problem, biggest on top. a common warning is skipped, and it tells you.</p></div>
+        <div><div class="tabs js-only" role="tablist" aria-label="Output format"><button role="tab" id="text" aria-selected="true" aria-controls="text-out" data-on="click:text">text</button><button role="tab" id="json" aria-selected="false" aria-controls="json-out" data-on="click:json">--json</button></div>
+        <pre id="text-out" role="tabpanel" aria-labelledby="text" tabindex="0">$text</pre>
+        <pre id="json-out" role="tabpanel" aria-labelledby="json" tabindex="0" class="off">$json</pre>
+        <p class="soft">real output from generated sample logs.</p></div>
+        </section>
+        """
+}
+
+priv fn try_it() -> html.Html {
+    html"""
+        <section class="ex"><div><h2>Try it here</h2><p>the same program, running in this page. your log stays in your browser.</p></div>
+        <div><p class="no-js">this part needs JavaScript and WebAssembly.</p>
+        <div class="js-only"><label class="drop"><input id="files" type="file" multiple><span>drop logs here, or <u>pick files</u></span><small>JSON or logfmt, up to ${web.LIMIT_MB} MB in total</small></label>
+        <button class="cmd" type="button" data-on="click:sample"><code>$$ runut <span>*.log</span></code><em>use a sample</em></button>
+        <p id="status" class="soft" role="status"></p>
+        <pre id="result" class="off" tabindex="0" aria-label="Output of runut"></pre></div></div>
+        </section>
+        """
+}
+
+priv fn numbers() -> html.Html {
+    html"""
+        <section class="ex"><div><h2>We broke it on purpose</h2><p>three small services on one machine. we locked the database, stopped one service and froze another. each dot is a failed request, in no order.</p></div>
+        <div><picture><source media="(max-width:560px)" srcset="dots-narrow.svg"><img class="dots" src="dots-wide.svg" width="600" height="210" alt="1,241 dots, one for each failed request. 26 are red: runut put them in the wrong group."></picture>
+        <div class="nums"><div><b>1,241</b>failed, all found</div><div><b>1,215</b>in the right group</div><div class="w"><b>26</b>in the wrong group</div></div>
+        <p class="soft">25 of the 26: a frozen service writes no log, so runut named the next one.</p>
+        <p class="soft">speed: 1.4 million generated lines, 192 MiB, in 0.60 s with 23 MB of memory. 12 cores, files already cached.</p></div>
+        </section>
+        """
+}
+
+priv fn limits() -> html.Html {
+    html"""
+        <section class="ex"><div><h2>What it can't do</h2><p>it shows the first problem seen. that is a place to start, not proof of the cause.</p></div>
+        <ul class="lim"><li>without a request ID it can only group the failures.</li><li>it reads JSON and logfmt, not plain text logs.</li><li>a warning that is much more common in failed requests can fool it.</li><li>the order between services depends on their clocks.</li></ul>
+        </section>
+        """
+}

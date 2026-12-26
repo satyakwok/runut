@@ -1,0 +1,46 @@
+namespace web
+
+pub const VERSION: str = runut.VERSION
+
+pub struct File { pub name: str, pub data: Vec<u8> }
+
+/// The log behind every sample on the page: made-up data from the generator of the tests.
+pub fn sample() -> Vec<File> {
+    let plan = loggen.Plan { seed: 7, requests: 300, pool: 8, lock: 5, cache: 3, noise: 25, recover: 5 }
+    let r = std.rand.seeded(plan.seed)
+    let out: [std.bytes.Bytes; 4] = [std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new()]
+    loggen.batch(plan, mut r, 0, plan.requests, mut out)
+    [File { name: "${loggen.SERVICES[k]}.log", data: out[k].view_of().to_vec() } for k in 0..4u64]
+}
+
+/// What runut prints for these files. They are only kept in memory.
+pub fn report(move files: Vec<File>, options: [str]) -> str {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        try {
+            let args: Vec<std.bytes.Bytes> = [std.bytes.Bytes.from_vec(std.bytes.of_str(o)) for o in options]
+            for f in move files {
+                let File { name, data } = move f
+                let path = free_name(name)?
+                args.push(std.bytes.Bytes.from_vec(std.bytes.of_str(path)))
+                std.sys.Fs.write(path, data)?
+            }
+            let _ = runut.run(args.view_of(), runut.Limits {})
+            "${std.sys.Stdio.Capture.stdout_text()?}${std.sys.Stdio.Capture.stderr_text()?}"
+        } catch {
+            std.sys.IoError { kind, .. } => "runut: ${kind.message()}\n",
+            std.Malformed { .. } => "runut: the output is not valid UTF-8\n",
+        }
+    }
+}
+
+/// Files from two folders can have the same name, and a name that starts with "-" would be an option.
+priv fn free_name(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let base = if name.starts_with("-") { "_$name" } else { name.clone() }
+    let path = base.clone()
+    let n: u64 = 2
+    while std.sys.Fs.exists(path)? {
+        path = "$n-$base"
+        n += 1
+    }
+    path
+}

@@ -1,0 +1,162 @@
+namespace site
+
+/// Reads the outlines of plain letters from a TrueType font. Only what the preview image needs.
+pub struct Font {
+    priv data: Vec<u8>
+    priv cmap: u64, priv loca: u64, priv glyf: u64, priv hmtx: u64
+    priv long_loca: bool, priv wide_glyphs: u64
+    pub units: f64
+}
+
+@derive(Copy) priv struct Point { x: f64, y: f64, on: bool }
+
+priv fn Font.u16(f: Font, at: u64) -> u64 fails { Wrong } {
+    if at + 2 > f.data.len() { fail Wrong { msg: "the font is cut" } }
+    std.bytes.load_u16_be(f.data.view_of(), at).to_u64()
+}
+
+priv fn Font.i16(f: Font, at: u64) -> f64 fails { Wrong } {
+    let v = f.u16(at)?.to_f64()
+    if v >= 32768.0 { v - 65536.0 } else { v }
+}
+
+priv fn Font.u32(f: Font, at: u64) -> u64 fails { Wrong } { f.u16(at)? * 65536 + f.u16(at + 2)? }
+
+priv fn Font.table(f: Font, name: str) -> u64 fails { Wrong } {
+    for i in 0..f.u16(4)? {
+        let at = 12 + i * 16
+        let _ = f.u32(at + 12)?
+        if std.bytes.eq(f.data.view_of()[at..at + 4], name) { return f.u32(at + 8)? }
+    }
+    fail Wrong { msg: "the font has no table $name" }
+}
+
+pub fn Font.parse(move data: Vec<u8>) -> Font fails { Wrong } {
+    let f = Font { data, cmap: 0, loca: 0, glyf: 0, hmtx: 0, long_loca: false, wide_glyphs: 0, units: 0.0 }
+    let head = f.table("head")?
+    f.units = f.u16(head + 18)?.to_f64()
+    f.long_loca = f.u16(head + 50)? == 1
+    f.wide_glyphs = f.u16(f.table("hhea")? + 34)?
+    f.loca = f.table("loca")?
+    f.glyf = f.table("glyf")?
+    f.hmtx = f.table("hmtx")?
+    let cmap = f.table("cmap")?
+    for i in 0..f.u16(cmap + 2)? {
+        let at = cmap + f.u32(cmap + 8 + i * 8)?
+        if f.u16(at)? == 4 { f.cmap = at }
+    }
+    if f.cmap == 0 { fail Wrong { msg: "the font has no character map of format 4" } }
+    f
+}
+
+priv fn Font.glyph(f: Font, char: u64) -> u64 fails { Wrong } {
+    let twice = f.u16(f.cmap + 6)?
+    let ends = f.cmap + 14
+    let i: u64 = 0
+    while i < twice {
+        if f.u16(ends + i)? >= char {
+            let start = f.u16(ends + twice + 2 + i)?
+            if start > char { break }
+            let delta = f.u16(ends + twice * 2 + 2 + i)?
+            let range = ends + twice * 3 + 2 + i
+            let offset = f.u16(range)?
+            if offset == 0 { return (char + delta) % 65536 }
+            return (f.u16(range + offset + (char - start) * 2)? + delta) % 65536
+        }
+        i += 2
+    }
+    fail Wrong { msg: "the font has no letter $char" }
+}
+
+/// The width of `text` in font units.
+pub fn Font.width(f: Font, text: str) -> f64 fails { Wrong } {
+    let sum = 0.0
+    for b in std.bytes.of_str(text) { sum += f.advance(f.glyph(b.to_u64())?)? }
+    sum
+}
+
+priv fn Font.advance(f: Font, glyph: u64) -> f64 fails { Wrong } { f.u16(f.hmtx + std.num.min(glyph, f.wide_glyphs - 1) * 4)?.to_f64() }
+
+/// The text as an SVG path. `x` and `y` are the start of the base line, `size` is the font size.
+pub fn Font.path(f: Font, text: str, x: f64, y: f64, size: f64) -> str fails { Wrong } {
+    let out = ""
+    let scale = size / f.units
+    let left = x
+    for b in std.bytes.of_str(text) {
+        let glyph = f.glyph(b.to_u64())?
+        f.outline(glyph, left, y, scale, mut out)?
+        left += f.advance(glyph)? * scale
+    }
+    out
+}
+
+priv fn Font.outline(f: Font, glyph: u64, x: f64, y: f64, scale: f64, mut out: str) fails { Wrong } {
+    let (from, to) = if f.long_loca { (f.u32(f.loca + glyph * 4)?, f.u32(f.loca + glyph * 4 + 4)?) } else { (f.u16(f.loca + glyph * 2)? * 2, f.u16(f.loca + glyph * 2 + 2)? * 2) }
+    if from == to { return }
+    let at = f.glyf + from
+    let contours = f.u16(at)?
+    if contours >= 32768 { fail Wrong { msg: "the font has a letter made of other letters, which is not read" } }
+    let ends = [f.u16(at + 10 + i * 2)? for i in 0..contours]
+    let points = f.points(at + 10 + contours * 2, ends[contours - 1] + 1)?
+    let start: u64 = 0
+    for end in ends {
+        contour([Point { x: x + p.x * scale, y: y - p.y * scale, on: p.on } for p in points.view_of()[start..end + 1]], mut out)
+        start = end + 1
+    }
+}
+
+/// `at` is the place of the instructions, which are skipped.
+priv fn Font.points(f: Font, at: u64, count: u64) -> Vec<Point> fails { Wrong } {
+    let pos = at + 2 + f.u16(at)?
+    let flags: Vec<u64> = []
+    while flags.len() < count {
+        let flag = f.u16(pos)? / 256
+        pos += 1
+        flags.push(flag)
+        if flag & 8 != 0 {
+            for _ in 0..f.u16(pos)? / 256 { flags.push(flag) }
+            pos += 1
+        }
+    }
+    let xs = f.axis(flags, count, 2, 16, mut pos)?
+    let ys = f.axis(flags, count, 4, 32, mut pos)?
+    [Point { x: xs[i], y: ys[i], on: flags[i] & 1 == 1 } for i in 0..count]
+}
+
+/// `short`: the value has one byte. `same`: its sign if it is short, else "same as before".
+priv fn Font.axis(f: Font, flags: Vec<u64>, count: u64, short: u64, same: u64, mut pos: u64) -> Vec<f64> fails { Wrong } {
+    let out: Vec<f64> = []
+    let v = 0.0
+    for i in 0..count {
+        let is_same = flags[i] & same != 0
+        if flags[i] & short != 0 {
+            let d = (f.u16(pos)? / 256).to_f64()
+            v += if is_same { d } else { -d }
+            pos += 1
+        } else if !is_same {
+            v += f.i16(pos)?
+            pos += 2
+        }
+        out.push(v)
+    }
+    out
+}
+
+/// Two curve points in a row have a hidden line point in the middle.
+priv fn contour(points: Vec<Point>, mut out: str) {
+    let n = points.len()
+    let first = points[0]
+    out.push("M${first.x} ${first.y}")
+    let i: u64 = 1
+    while i <= n {
+        let p = points[i % n]
+        if p.on { out.push("L${p.x} ${p.y}") } else {
+            let next = points[(i + 1) % n]
+            let end = if next.on { next } else { Point { x: (p.x + next.x) / 2.0, y: (p.y + next.y) / 2.0, on: true } }
+            out.push("Q${p.x} ${p.y} ${end.x} ${end.y}")
+            if next.on { i += 1 }
+        }
+        i += 1
+    }
+    out.push("Z")
+}

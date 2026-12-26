@@ -1,0 +1,66 @@
+namespace web
+
+priv fn text_of(ops: Ops, id: str) -> str {
+    for o in ops.list { if o.len() == 4 && o[0] == "set" && o[1] == id && o[2] == "textContent" { return o[3].clone() } }
+    ""
+}
+
+priv fn has(ops: Ops, words: [str]) -> bool {
+    for o in ops.list { if o.view_of() == words { return true } }
+    false
+}
+
+test "the slider picks the nearest step and clicks in between" {
+    let a = App {}
+    let ops = a.event("slide", "91")
+    assert text_of(ops, "say-time") == "10:00:01.317" && has(ops, ["play", "step5"])
+    assert has(ops, ["attr", "gateway", "class", "plate bad now"]) && has(ops, ["attr", "stock", "class", "plate on"])
+    assert has(a.event("slide", "96"), ["play", "notch"])
+    assert a.event("slide", "97").list.len() == 0
+    assert has(a.event("settle", ""), ["set", "time", "value", "100"])
+}
+
+test "the arrow keys stop at both ends" {
+    let a = App {}
+    for _ in 0..9u64 { let _ = a.event("key", "ArrowRight") }
+    let end = a.event("key", "ArrowRight")
+    assert has(end, ["prevent"]) && has(end, ["set", "time", "value", "100"]) && text_of(end, "say-time") == ""
+    assert text_of(a.event("key", "Home"), "say-time") == "10:00:00.503"
+    assert has(a.event("key", "ArrowLeft"), ["set", "time", "value", "0"])
+    assert a.event("key", "Tab").list.len() == 0
+}
+
+test "the sound choice is kept, and off stays off" {
+    let a = App {}
+    assert has(a.event("start", "off "), ["sound", ""])
+    let on = a.event("sound", "")
+    assert has(on, ["save", "on"]) && has(on, ["sound", "on"])
+    assert has(a.event("sound", ""), ["save", "off"])
+}
+
+test "only the button prints with sound, and less motion does not fold the paper" {
+    let a = App {}
+    assert has(a.event("start", " "), ["after", "1400", "unfold"])
+    assert !has(a.event("unfold", ""), ["play", "paper"])
+    let go = a.event("go", "")
+    assert has(go, ["attr", "scene", "class", "scene"]) && has(go, ["after", "1500", "unfold"])
+    assert has(a.event("unfold", ""), ["play", "paper"])
+    let _ = a.event("start", " still")
+    assert !has(a.event("go", ""), ["attr", "scene", "class", "scene"])
+}
+
+test "files run up to the limit, and too many bytes do not" {
+    let a = App {}
+    let ok = a.event("files", "60000000 40000000")
+    assert has(ok, ["run", "files"]) && text_of(ok, "status") == "reading 2 files, 100.0 MB ..."
+    let big = a.event("files", "60000000 40000001")
+    assert !has(big, ["run", "files"]) && has(big, ["cancel"]) && text_of(big, "status").starts_with("too large: ")
+    assert a.event("files", "").list.len() == 0
+}
+
+test "the report reads files with the same name, a name like an option, and no log at all" {
+    let line = std.bytes.of_str("{\"level\":\"error\",\"request_id\":\"abcdefgh12\",\"msg\":\"x\"}\n")
+    let out = report([File { name: "a.log", data: line.clone() }, File { name: "a.log", data: line.clone() }, File { name: "--help", data: line.clone() }], [])
+    assert out.contains("3 files, 3 lines")
+    assert report([File { name: "x.png", data: [0x89, 0, 255, 10, 13] }], []).contains("0 failed requests")
+}

@@ -1,0 +1,5 @@
+/// The site's own workspace, see build.sh.
+Workspace {
+    toolchain: "0.0.23"
+    members: [".", "loggen", "site", "web"]
+}

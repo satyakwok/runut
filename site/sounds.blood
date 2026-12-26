@@ -1,0 +1,75 @@
+/// The sounds of a small line printer. Each one is a short mono WAV file.
+namespace site
+
+priv const RATE: u32 = 24000
+
+pub struct Sound { pub name: str, pub samples: Vec<f32>, priv noise: u64 = 1 }
+
+priv fn Sound.new(name: str, seconds: f32) -> Sound {
+    Sound { name: name.clone(), samples: Vec.filled((seconds * RATE.to_f32()).to_u64(), 0.0) }
+}
+
+/// Falls from `volume` to almost nothing at `share` 1.
+priv fn fade(volume: f32, share: f32) -> f32 { volume * std.f32.pow(0.0001 / volume, share) }
+
+priv fn Sound.tick(mut s: Sound, at: f32, hz: f32, volume: f32, seconds: f32) {
+    let filter = audio.CytomicSvf.new_at_sr(hz, 1.5, RATE.to_f32())
+    let from = (at * RATE.to_f32()).to_u64()
+    let n = (seconds * RATE.to_f32()).to_u64()
+    for i in 0..n {
+        let x = filter.step(.BandPass, audio.rng_bipolar(mut s.noise)) / 1.5
+        s.samples[from + i] += 0.5 * x * fade(volume, i.to_f32() / n.to_f32())
+    }
+}
+
+/// A tone that slides from `hz` to `end`.
+priv fn Sound.tone(mut s: Sound, at: f32, hz: f32, end: f32, volume: f32, seconds: f32, triangle: bool) {
+    let from = (at * RATE.to_f32()).to_u64()
+    let n = (seconds * RATE.to_f32()).to_u64()
+    let phase: f32 = 0.0
+    for i in 0..n {
+        let share = i.to_f32() / n.to_f32()
+        let wave = std.f32.sin(phase * (2.0 * std.f32.PI))
+        if triangle { wave = std.f32.asin(wave) * 2.0 / std.f32.PI }
+        s.samples[from + i] += 0.5 * wave * fade(volume, share)
+        phase = audio.wrap01(phase + hz * std.f32.pow(end / hz, share) / RATE.to_f32())
+    }
+}
+
+priv fn Sound.stamp(mut s: Sound, at: f32, hz: f32, volume: f32) {
+    s.tone(at, hz * 2.0, hz * 0.6, volume, 0.24, false)
+    s.tick(at, 900.0, volume * 0.8, 0.06)
+}
+
+pub fn sounds() -> Vec<Sound> {
+    let out: Vec<Sound> = []
+    // 21 lines are printed, the thread climbs, and the first problem is stamped.
+    let paper = Sound.new("paper", 2.85)
+    for i in 0..21u64 {
+        for k in 0..3u64 { paper.tick(i.to_f32() * 0.062 + k.to_f32() * 0.013, 2300.0 + (i * 7 % 5).to_f32() * 260.0, 0.26, 0.012) }
+    }
+    for i in 0..9u64 {
+        let hz = 196.0 * std.f32.pow(2.0, i.to_f32() / 6.0)
+        paper.tone(1.15 + i.to_f32() * 0.15, hz, hz, 0.09, 0.13, true)
+    }
+    paper.stamp(2.55, 92.0, 0.75)
+    out.push(move paper)
+    // Three good steps, then three bad ones, each lower.
+    let hz: [f32; 6] = [392.0, 523.0, 659.0, 92.0, 78.0, 62.0]
+    for i in 0..6u64 {
+        let step = Sound.new("step$i", 0.26)
+        if i < 3 { step.tone(0.0, hz[i], hz[i], 0.22, 0.18, true) } else { step.stamp(0.0, hz[i], 0.7) }
+        out.push(move step)
+    }
+    let notch = Sound.new("notch", 0.03)
+    notch.tick(0.0, 3400.0, 0.24, 0.014)
+    out.push(move notch)
+    let tab = Sound.new("tab", 0.03)
+    tab.tick(0.0, 2400.0, 0.3, 0.02)
+    out.push(move tab)
+    out
+}
+
+pub fn wav(s: Sound) -> Vec<u8> fails { Wrong } {
+    audio.encode_wav_mono_i16(s.samples.view_of(), RATE) catch { _ => fail Wrong { msg: "cannot encode the sound ${s.name}" } }
+}

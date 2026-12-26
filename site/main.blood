@@ -1,0 +1,63 @@
+/// Writes every file of the website, except app.wasm, into the folder OUT_DIR.
+namespace site
+
+priv const COPIED: [(str, str); 9] = [
+    ("site/style.css", "style.css"),
+    ("web/boot.js", "boot.js"),
+    ("web/wasm.mjs", "wasm.mjs"),
+    ("web/worker.js", "worker.js"),
+    ("site/fonts/anton.woff2", "fonts/anton.woff2"),
+    ("site/fonts/anton-OFL.txt", "fonts/anton-OFL.txt"),
+    ("site/fonts/jetbrains-mono.woff2", "fonts/jetbrains-mono.woff2"),
+    ("site/fonts/jetbrains-mono-OFL.txt", "fonts/jetbrains-mono-OFL.txt"),
+    ("site/favicon.svg", "favicon.svg"),
+]
+
+pub struct Wrong { pub msg: str }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: blood run site.main -- OUT_DIR")
+            return 2
+        }
+        try {
+            write_all(args[0])?
+            0
+        } catch {
+            Wrong { msg } => {
+                std.sys.Stdio.eprintln("site: $msg")
+                1
+            },
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("site: $path: ${kind.message()}")
+                1
+            },
+        }
+    }
+}
+
+priv fn write_all(out: str) needs { std.sys.Fs } fails { Wrong, std.sys.IoError } {
+    for dir in ["fonts", "sounds"] { std.sys.Fs.make_dir_all("$out/$dir")? }
+    for file in COPIED { std.sys.Fs.write("$out/${file.1}", std.sys.Fs.read(file.0)?)? }
+    let readme = std.text.from_utf8_lossy(std.sys.Fs.read("README.md")?.view_of())
+    std.sys.Fs.write("$out/index.html", std.bytes.of_str(page(install_command(readme)?)?))?
+    for s in sounds() { std.sys.Fs.write("$out/sounds/${s.name}.wav", wav(s)?)? }
+    std.sys.Fs.write("$out/dots-wide.svg", std.bytes.of_str(dots_svg(60)))?
+    std.sys.Fs.write("$out/dots-narrow.svg", std.bytes.of_str(dots_svg(32)))?
+    let font = Font.parse(std.sys.Fs.read("site/fonts/anton.ttf")?)?
+    std.sys.Fs.write("$out/preview.png", png(preview_svg(font)?)?)?
+    let icon = std.text.from_utf8_lossy(std.sys.Fs.read("site/favicon.svg")?.view_of())
+    std.sys.Fs.write("$out/icon-180.png", png(icon)?)?
+}
+
+/// The first shell block after "## Install" in the README.
+pub fn install_command(readme: str) -> str fails { Wrong } {
+    let start = readme.find("## Install") ?? fail Wrong { msg: "no install part in the README" }
+    let rest = readme[start..readme.len()]
+    let open = rest.find("```sh\n") ?? fail Wrong { msg: "no install command in the README" }
+    let block = rest[open + 6..rest.len()]
+    let end = block.find("```") ?? fail Wrong { msg: "no end of the install command in the README" }
+    std.text.trim_end(block[0..end])
+}

@@ -1,0 +1,135 @@
+namespace web
+
+pub const LIMIT_MB: u64 = 100
+
+/// Each op is a name and its arguments. boot.js has one line for each name.
+pub struct Ops { pub list: Vec<Vec<str>> = [] }
+
+@derive(Copy) pub struct App {
+    priv step: u64 = FIRST_STEP
+    priv slider: u64 = 60
+    priv sound: bool = true
+    priv open: bool = false
+    priv quiet: bool = true
+    priv still: bool = false
+}
+
+priv fn Ops.add(mut ops: Ops, words: [str]) { ops.list.push([w.clone() for w in words]) }
+
+pub fn App.event(mut a: App, name: str, arg: str) -> Ops {
+    let ops = Ops {}
+    match name {
+        "start" => {
+            a.sound = !arg.contains("off")
+            a.still = arg.contains("still")
+            show_sound(a, mut ops)
+            ops.add(["after", if a.still { "0" } else { "1400" }, "unfold"])
+        },
+        "go" => {
+            ops.add(["after", if a.open && !a.still { "1500" } else { "60" }, "unfold"])
+            ops.add(["stop", "paper"])
+            if !a.still { ops.add(["attr", "scene", "class", "scene"]) }
+            ops.add(["center", "scene"])
+            a.open = false
+            a.quiet = false
+        },
+        "unfold" => {
+            a.open = true
+            ops.add(["attr", "scene", "class", "scene run"])
+            if !a.quiet { ops.add(["play", "paper"]) }
+        },
+        "sound" => {
+            a.sound = !a.sound
+            show_sound(a, mut ops)
+            ops.add(["save", if a.sound { "on" } else { "off" }])
+            ops.add(if a.sound { ["play", "step1"] } else { ["stop", "paper"] })
+        },
+        "slide" => {
+            let at = std.num.min(std.num.parse_u64(arg) ?? 0, 100)
+            let step = (at + 10) / 20
+            if step != a.step { go_to(mut a, step, mut ops) }
+            else if at / 4 != a.slider / 4 { ops.add(["play", "notch"]) }
+            a.slider = at
+        },
+        "settle" => ops.add(["set", "time", "value", "${a.step * 20}"]),
+        "key" => {
+            let step = match arg {
+                "ArrowRight" | "ArrowUp" => std.num.min(a.step + 1, 5),
+                "ArrowLeft" | "ArrowDown" => std.num.max(a.step, 1) - 1,
+                "Home" => 0,
+                "End" => 5,
+                _ => return ops,
+            }
+            ops.add(["prevent"])
+            if step != a.step { go_to(mut a, step, mut ops) }
+            a.slider = step * 20
+            ops.add(["set", "time", "value", "${a.slider}"])
+        },
+        "text" | "json" => {
+            for id in ["text", "json"] {
+                ops.add(["attr", id.clone(), "aria-selected", if id == name { "true" } else { "false" }])
+                ops.add(["attr", "${id}-out", "class", if id == name { "" } else { "off" }])
+            }
+            ops.add(["play", "tab"])
+        },
+        "copy" => ops.add(["copy", "install"]),
+        "copied" => {
+            ops.add(["set", "copy", "textContent", if arg.is_empty() { "copied" } else { "select it and copy" }])
+            ops.add(["after", "2000", "uncopied"])
+        },
+        "uncopied" => ops.add(["set", "copy", "textContent", "copy"]),
+        "files" => files(arg, mut ops),
+        "sample" => begin("making a sample log and reading it ...", "sample", mut ops),
+        "done" => {
+            say("done in ${std.text.fmt_f64_fixed((std.num.parse_u64(arg) ?? 0).to_f64() / 1000.0, 2)} s. your log stays in your browser.", mut ops)
+            ops.add(["result", "result"])
+            ops.add(["attr", "result", "class", ""])
+        },
+        "unreadable" => say("the browser could not read that. pick files, not a folder.", mut ops),
+        "crashed" => say("it stopped. the log may be too big for this browser. the program on your own machine can still read it.", mut ops),
+        _ => (),
+    }
+    ops
+}
+
+priv fn show_sound(a: App, mut ops: Ops) {
+    ops.add(["attr", "sound", "aria-pressed", "${a.sound}"])
+    ops.add(["sound", if a.sound { "on" } else { "" }])
+}
+
+priv fn go_to(mut a: App, step: u64, mut ops: Ops) {
+    a.step = step
+    let s = STEPS[step]
+    ops.add(["set", "say-time", "textContent", s.time.clone()])
+    ops.add(["set", "say-text", "textContent", s.text.clone()])
+    ops.add(["attr", "time", "aria-valuetext", "${s.time} ${s.text}"])
+    for p in PLATES { ops.add(["attr", p.clone(), "class", plate_class(step, p)]) }
+    ops.add(["play", "step${step}"])
+}
+
+/// `sizes`: the size of each file in bytes.
+priv fn files(sizes: str, mut ops: Ops) {
+    if sizes.is_empty() { return }
+    let count: u64 = 0
+    let total: u64 = 0
+    for s in sizes.split(" ") {
+        count += 1
+        total += std.num.parse_u64(s) ?? 0
+    }
+    let mb = "${std.text.fmt_f64_fixed(total.to_f64() / 1_000_000.0, 1)} MB"
+    if total > LIMIT_MB * 1_000_000 {
+        ops.add(["cancel"])
+        ops.add(["attr", "result", "class", "off"])
+        say("too large: $mb. the limit here is $LIMIT_MB MB in total. the program on your own machine reads bigger logs.", mut ops)
+    } else {
+        begin("reading $count ${if count == 1 { "file" } else { "files" }}, $mb ...", "files", mut ops)
+    }
+}
+
+priv fn begin(text: str, what: str, mut ops: Ops) {
+    say(text, mut ops)
+    ops.add(["attr", "result", "class", "off"])
+    ops.add(["run", what.clone()])
+}
+
+priv fn say(text: str, mut ops: Ops) { ops.add(["set", "status", "textContent", text.clone()]) }

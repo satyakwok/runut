@@ -1,0 +1,27 @@
+namespace web
+
+/// One moment of the example request. `on` and `bad` name the services that are lit.
+pub struct Step { pub time: str, pub text: str, pub service: str, pub on: str, pub bad: str }
+
+pub const STEPS: [Step; 6] = [
+    Step { time: "10:00:00.503", text: "gateway gets a checkout.", service: "gateway", on: "gateway", bad: "" },
+    Step { time: "10:00:00.504", text: "orders starts the order.", service: "orders", on: "gateway orders", bad: "" },
+    Step { time: "10:00:00.511", text: "stock reserves the items. all fine so far.", service: "stock", on: "gateway orders stock", bad: "" },
+    Step { time: "10:00:00.812", text: "payments: db pool empty, waited 480ms. only a warning, but the first problem seen.", service: "payments", on: "gateway orders stock", bad: "payments" },
+    Step { time: "10:00:01.314", text: "orders: payment call failed.", service: "orders", on: "gateway stock", bad: "payments orders" },
+    Step { time: "10:00:01.317", text: "gateway: POST /checkout failed, 502. this is the line most people find first.", service: "gateway", on: "stock", bad: "payments orders gateway" },
+]
+
+pub const FIRST_STEP: u64 = 3
+
+/// Bottom to top.
+pub const PLATES: [str; 4] = ["stock", "payments", "orders", "gateway"]
+
+pub fn plate_class(at: u64, service: str) -> str {
+    let step = STEPS[at]
+    let class = "plate"
+    if step.on.contains(service) { class.push(" on") }
+    if step.bad.contains(service) { class.push(" bad") }
+    if step.service == service { class.push(" now") }
+    class
+}

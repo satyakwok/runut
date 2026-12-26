@@ -1,0 +1,30 @@
+namespace site
+
+test "the install command is the first block after the title" {
+    assert install_command("```sh\nno\n```\n## Install\ntext\n```sh\na\nb\n```\n```sh\nc\n```")? == "a\nb"
+    assert (install_command("## Install\n") ?? "none") == "none"
+}
+
+test "every failed request is one dot, 26 are red" {
+    for columns in [32u64, 60] {
+        let parts = dots_svg(columns).split("stroke=\"#e0213d\"")
+        assert parts.len() == 2
+        assert parts[0].split("h0").len() - 1 + parts[1].split("h0").len() - 1 == 1241
+        assert parts[1].split("h0").len() - 1 == 26
+    }
+}
+
+test "the sounds are audible, not too loud, and end quietly" {
+    for s in sounds() {
+        let top: f32 = 0.0
+        for x in s.samples { top = std.num.max(top, if x < 0.0 { -x } else { x }) }
+        assert top > 0.01 && top < 0.9
+        let last = s.samples[s.samples.len() - 1]
+        assert last < 0.01 && last > -0.01
+        assert wav(s)?.len() == 44 + s.samples.len() * 2
+    }
+}
+
+test "a broken font is refused" {
+    assert try { Font.parse([0, 1, 0, 0, 0, 9])?; false } catch { Wrong { .. } => true }
+}

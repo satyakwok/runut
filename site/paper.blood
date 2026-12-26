@@ -1,0 +1,92 @@
+namespace site
+
+@derive(std.Json) pub struct Entry { pub time: str, pub service: str, pub level: str, pub message: str, pub first_problem: bool }
+@derive(std.Json) pub struct Example { pub timeline: Vec<Entry> }
+@derive(std.Json) pub struct Skipped { pub service: str, pub message: str, pub in_failed: u64, pub in_successful: u64 }
+@derive(std.Json) pub struct Group { pub example: Example }
+@derive(std.Json) pub struct Report { pub groups: Vec<Group> }
+
+/// The fields of a group that the page shows.
+@derive(std.Json) pub struct ShownGroup {
+    pub count: u64, pub service: str, pub message: str, pub first_time: str, pub last_time: str,
+    pub skipped_before: Vec<Skipped>, pub order_depends_on_clocks: bool,
+}
+@derive(std.Json) pub struct ShownReport { pub groups: Vec<ShownGroup> }
+
+priv struct Row { group: u64, entry: Entry }
+
+priv const FOLD: u64 = 7
+
+/// The folded paper: the whole first request, mixed with ten lines of the two others.
+priv fn rows(report: Report) -> Vec<Row> fails { Wrong } {
+    let kept: [[u64]; 3] = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [0, 2, 3, 4, 5, 6], [0, 1, 2, 8]]
+    let out: Vec<Row> = []
+    if report.groups.len() != 3 { fail Wrong { msg: "the sample must have 3 groups" } }
+    for g in 0..3u64 {
+        let lines = report.groups[g].example.timeline.view_of()
+        for i in kept[g] {
+            if i >= lines.len() { fail Wrong { msg: "an example of the sample is too short" } }
+            out.push(Row { group: g, entry: lines[i].clone() })
+        }
+    }
+    // A stable sort, so lines with the same time keep the order of runut.
+    out.sort_by { (a: Row, b: Row) -> std.Ordering => a.entry.time.cmp(b.entry.time) }
+    // The red thread in style.css is drawn for this shape.
+    if out.len() != 3 * FOLD || !(out[11].group == 0 && out[11].entry.first_problem) { fail Wrong { msg: "the sample does not fit the paper" } }
+    out
+}
+
+priv fn row_html(r: Row) -> html.Html {
+    let class = "l ${r.entry.level}"
+    if r.group == 0 {
+        class.push(" hit")
+        if r.entry.first_problem { class.push(" first") } else if r.entry.level == "warn" { class.push(" skip") }
+    }
+    let hour = r.entry.time[11..17]
+    let rest = r.entry.time[17..23]
+    html"""
+        <li class="$class"><time><u>$hour</u>$rest</time><b>${r.entry.service}</b><i>${r.entry.level}</i><span>${r.entry.message}</span></li>
+        """
+}
+
+pub fn paper(report: Report) -> html.Html fails { Wrong } {
+    let threads = [html"<s class='g t0'></s>", html"<s class='g t1'></s><s class='t2'></s>", html"<s class='t3'></s>"]
+    let all = rows(report)?
+    let inner = html.Html.empty()
+    for i in [2u64, 1, 0] {
+        let lines = html.each(all.view_of()[i * FOLD..(i + 1) * FOLD]) { r => row_html(r) }
+        inner = html"""
+            <div class="p p$i"><ol class="face">$lines</ol>${threads[i]}$inner</div>
+            """
+    }
+    inner
+}
+
+priv fn first_problem(line: str, mut out: html.Buffer) {
+    out.text(line[0..4])
+    out.element("span", [("class", "k")], line[4..line.len()])
+}
+
+/// The first group and the last line of the text output.
+pub fn text_output(text: str) -> html.Html {
+    let lines = std.text.trim_end(text).split("\n")
+    let out = html.Buffer.new()
+    let i: u64 = 0
+    while !lines[i].is_empty() {
+        let line = lines[i]
+        if line.starts_with("    > ") { first_problem(line, mut out) }
+        else if i < 2 { out.element("b", [], line) }
+        else if line.contains(" error ") { out.element("span", [("class", "r")], line) }
+        else { out.text(line) }
+        out.text("\n")
+        i += 1
+    }
+    out.html(html"<i>\n[ 2 more groups cut here ]\n\n</i>")
+    out.element("b", [], lines[lines.len() - 1])
+    out.finish()
+}
+
+pub fn json_output(report: ShownReport) -> html.Html {
+    let text = std.json.encode_pretty(report.groups[0])
+    html"$text\n<i>[ some fields cut here ]</i>"
+}

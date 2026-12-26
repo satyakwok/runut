@@ -1,0 +1,10 @@
+/// The part of the site that runs in the browser: the page's behavior, and runut itself.
+Package {
+    name: "web"
+    deps: [
+        Dep { name: "runut", source: .Path { path: ".." }, caps: [.Env, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "loggen", source: .Path { path: "../loggen" } }
+    ]
+    caps: [.Env, .Fs, .Random, .Scheduler, .Stdio]
+    ffi: .Some { value: Ffi { symbols: ["rn_*"] } }
+}
