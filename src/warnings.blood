@@ -1,16 +1,8 @@
-/// Telling harmless warnings from real ones. The requests that did not fail are in the same logs,
-/// so they show what is normal: a warning that is about as common in them cannot explain why the
-/// other requests failed.
 namespace runut
-
-/// A warning: service and message, with IDs and numbers replaced.
 pub struct Pattern { pub service: str, pub message: str }
-
-/// One warning pattern in one successful request.
 @derive(Copy, Eq, Ord)
 pub struct Pair { pub pattern: u32, pub hash: u64 }
-
-/// Not a warning, or one of too many patterns.
+// Also for the patterns past the limit.
 pub const NO_PATTERN: u32 = 4_294_967_295
 
 pub struct Skipped {
@@ -18,22 +10,17 @@ pub struct Skipped {
     pub message: str,
     pub in_failed: u64,
     pub in_good: u64,
-    /// Failed requests where it came before the first problem.
     pub before: u64,
 }
 
 @derive(Copy, Eq)
 pub enum Verdict { Off, TooFew, TooMany, Done }
-
-/// Requests are compared by a hash of their ID. When there are too many, only hashes that end in
-/// `level` zero bits are kept. That depends on nothing but the IDs, so every run gives the same.
+// Too many requests to compare: only hashes that end in `level` zero bits are kept.
 pub struct Judge {
     pub on: bool,
-    pub key: std.crypto.SipKey,
     pub level: u64,
     priv seen: Vec<u64>,
     priv failed: Vec<u64>,
-    /// Successful requests, sorted.
     pub good: Vec<u64>,
     pub patterns: Vec<Pattern>,
     priv places: std.SecureMap<str, u32>,
@@ -46,7 +33,7 @@ pub struct Judge {
 
 pub fn Judge.new(key: std.crypto.SipKey, on: bool) -> Judge {
     Judge {
-        on, key, level: 0, seen: [], failed: [], good: [], patterns: [],
+        on, level: 0, seen: [], failed: [], good: [], patterns: [],
         places: std.SecureMap.with_key(key), patterns_lost: 0, pairs: [], warns: [], skipped: [],
         verdict: .Off,
     }
@@ -55,13 +42,8 @@ pub fn Judge.new(key: std.crypto.SipKey, on: bool) -> Judge {
 pub fn Judge.mask(j: Judge) -> u64 { (1u64 << j.level) - 1 }
 
 pub fn in_sorted(xs: [u64], x: u64) -> bool {
-    let lo: u64 = 0
-    let hi = xs.len
-    while lo < hi {
-        let mid = (lo + hi) / 2
-        if xs[mid] < x { lo = mid + 1 } else { hi = mid }
-    }
-    lo < xs.len && xs[lo] == x
+    let at = xs.partition_point(|y: u64| -> bool { y < x })
+    at < xs.len && xs[at] == x
 }
 
 pub fn Judge.add_seen(mut j: Judge, seen: Vec<u64>, failed: Vec<u64>, max: u64) {
@@ -71,8 +53,6 @@ pub fn Judge.add_seen(mut j: Judge, seen: Vec<u64>, failed: Vec<u64>, max: u64) 
     for h in failed { if h & mask == 0 { j.failed.push(h) } }
     if j.seen.len() > max * 2 || j.failed.len() > max * 2 { squeeze(mut j, max) }
 }
-
-/// Removes repeats, then halves the sample until it fits.
 priv fn squeeze(mut j: Judge, max: u64) {
     j.seen.sort()
     j.seen.dedup()
@@ -86,8 +66,6 @@ priv fn squeeze(mut j: Judge, max: u64) {
     j.failed.dedup()
     j.failed.retain { h => h & mask == 0 }
 }
-
-/// The successful requests are all requests without the failed ones.
 pub fn Judge.end_first_pass(mut j: Judge, max: u64) {
     if !j.on { return }
     squeeze(mut j, max)
@@ -96,17 +74,13 @@ pub fn Judge.end_first_pass(mut j: Judge, max: u64) {
     seen.retain { h => !in_sorted(failed, h) }
     j.good = seen
 }
-
-/// Gives each pattern of one part its place in the whole list.
 pub fn Judge.add_patterns(mut j: Judge, more: Vec<Pattern>, max: u64) -> Vec<u32> {
     let places: Vec<u32> = []
     for p in more {
         let key = shape_key(p.service, p.message)
         if j.places.get_cloned_str(key) is .Some(k) {
             places.push(k)
-            if p.message.contains("<hex>") && !j.patterns[k.to_u64()].message.contains("<hex>") {
-                j.patterns[k.to_u64()].message = p.message.clone()
-            }
+            keep_hex(mut j.patterns[k.to_u64()].message, p.message)
             continue
         }
         if j.patterns.len() >= max {
@@ -121,8 +95,6 @@ pub fn Judge.add_patterns(mut j: Judge, more: Vec<Pattern>, max: u64) -> Vec<u32
     }
     places
 }
-
-/// Keeps the lists inside their limits.
 pub fn Judge.fit(mut j: Judge, pairs: u64, warns: u64) {
     if !j.on { return }
     if j.pairs.len() >= pairs {
@@ -145,44 +117,23 @@ pub fn Judge.fit(mut j: Judge, pairs: u64, warns: u64) {
         }
     }
 }
-
-/// Keeps the earliest warning of each pattern in each request.
 priv fn first_of_each(mut warns: Vec<Hit>) {
     warns.sort_by { (a: Hit, b: Hit) -> std.Ordering =>
         if a.id != b.id { a.id.cmp(b.id) } else if a.pattern != b.pattern { a.pattern.cmp(b.pattern) } else { hit_order(a, b) }
     }
     warns.dedup_by { (a: Hit, b: Hit) -> bool => a.id == b.id && a.pattern == b.pattern }
 }
-
-/// Fewer successful requests than this say too little about what is normal.
+// Fewer successful requests say too little about what is normal.
 pub const MIN_GOOD: u64 = 20
+// Failed requests often live longer, so 1.5 times as many harmless warnings is normal.
+priv const TIMES: u64 = 2
+// In 1 or 2 failed requests a harmless warning can be there by chance.
+priv const MIN_FAILED: u64 = 3
 
-/// A real warning has to be this many times as common in failed requests.
-priv const TIMES: f64 = 2.0
-/// And the difference has to be larger than chance: 3.84 is the usual 5% point of the G-test.
-priv const BY_CHANCE: f64 = 3.84
-
-priv fn part(n: f64, share: f64, pooled: f64) -> f64 { if n <= 0.0 { 0.0 } else { n * std.f64.ln(share / pooled) } }
-
-/// Whether a warning is about as common in successful requests as in failed ones.
-///
-/// Twice as common, because failed requests often live longer or retry, so they pick up more of
-/// every harmless warning: up to 1.5 times is normal. The chance test is for small numbers. With
-/// 5 failed requests, a harmless warning in 5% of all requests is in 1 of the 5 now and then, and
-/// 20% against 5% looks like a lot. A warning that no successful request has is never skipped.
 pub fn is_common(in_failed: u64, failed: u64, in_good: u64, good: u64) -> bool {
-    if in_good == 0 || failed == 0 || good == 0 { return false }
-    let (a, b, c, d) = (in_failed.to_f64(), failed.to_f64(), in_good.to_f64(), good.to_f64())
-    let bad_share = a / b
-    let good_share = c / d
-    if bad_share < TIMES * good_share { return true }
-    let pooled = (a + c) / (b + d)
-    let g = 2.0 * (part(a, bad_share, pooled) + part(b - a, 1.0 - bad_share, 1.0 - pooled)
-        + part(c, good_share, pooled) + part(d - c, 1.0 - good_share, 1.0 - pooled))
-    g < BY_CHANCE
+    in_good > 0 && (in_failed < MIN_FAILED || in_failed * good < TIMES * in_good * failed)
 }
 
-/// Settles the first problem of every failed request after the second pass.
 pub fn choose_first(mut st: State) {
     let all = std.mem.take(mut st.first_any)
     let judged = st.judge.on && st.judge.good.len() >= MIN_GOOD

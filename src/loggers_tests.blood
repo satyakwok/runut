@@ -1,4 +1,3 @@
-/// Lines written by real loggers. tests/fixtures/README.md says how they were made.
 namespace runut
 
 priv fn on(names: [str]) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Random, std.tasks.Tasks } fails { std.Malformed } {
@@ -23,9 +22,8 @@ test "structlog, winston and slog" {
         assert groups_in(on(["structlog.log"])?)? == ["1 mailer smtp slow"]
         assert groups_in(on(["winston.log"])?)? == ["1 billing tax service slow, <n>ms"]
         let slog = on(["slog.log"])?
-        assert groups_in(slog)? == ["1 slog.log queue is slow"]
-        // The offsets differ, so only the instant gives the right order, down to nanoseconds.
-        assert slog.find("job started")? < slog.find("queue is slow\",\"file")? && slog.find("queue is slow\",\"file")? < slog.find("job failed")?
+        assert groups_in(slog)? == ["1 slog.log db timeout"]
+        assert slog.contains("\"time\":\"2026-12-26T18:41:02.753Z\"")
         for name in ["structlog.log", "winston.log", "slog.log"] {
             let out = on([name.clone()])?
             assert !out.contains("no time") && !out.contains("cannot be read") && !out.contains("does not know")

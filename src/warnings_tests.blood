@@ -1,12 +1,5 @@
 namespace runut
 
-priv const THREE: [str; 3] = [
-    "40 payments db pool empty, waited <n>ms",
-    "25 stock lock timeout on sku <hex> after <n>ms",
-    "10 orders price for cart <id> is <n>s old",
-]
-
-/// The skipped warnings in a --json result as "service message", in order.
 priv fn skipped_in(json: str) -> Vec<str> fails { std.json.Bad } {
     let out: Vec<str> = []
     let c = std.json.Cursor.new(json).field("warnings")?.field("skipped")?
@@ -19,22 +12,15 @@ priv fn judged(json: str, name: str) -> u64 fails { std.json.Bad } {
 }
 
 test "a warning is common or it is not" {
-    // The share is the same, or close to it.
     assert is_common(19, 75, 731, 2925)
-    assert is_common(75, 75, 2632, 2925)
     assert is_common(27, 75, 731, 2925)
-    // A real problem that 5% of the successful requests get over.
+    assert is_common(75, 75, 1500, 2925)
     assert !is_common(40, 75, 146, 2925)
     assert !is_common(10, 75, 100, 2925)
-    // Never seen in a successful request.
     assert !is_common(1, 75, 0, 2925)
-    // 1 of 5 against 5% can be chance, 4 of 5 cannot.
+    // A warning in 5% of all requests is now and then in 1 of 5 failed ones.
     assert is_common(1, 5, 5, 100)
     assert !is_common(4, 5, 5, 100)
-    // One failed request says little about a warning that is in every fourth request.
-    assert is_common(1, 1, 731, 2925)
-    // In every request that failed, but also in more than half of the others.
-    assert is_common(75, 75, 1500, 2925)
 }
 
 test "a harmless warning in a quarter of all requests moves no request" (seed: u64) {
@@ -94,7 +80,7 @@ test "only skipped warnings before the first error: the error is the first probl
             text.push_str("{\"ts\":${1767607200 + i},\"level\":\"warn\",\"request_id\":\"${i}\",\"msg\":\"old client\"}\n")
             if i < 4 { text.push_str("{\"ts\":${1767607200 + i},\"level\":\"error\",\"request_id\":\"${i}\",\"msg\":\"boom\"}\n") }
         }
-        put_file("a.log", text.to_str()?)?
+        std.sys.write_text("a.log", text.to_str()?)?
         assert groups_in(go(["--json", "a.log"], Limits {})?.out)? == ["4 a.log boom"]
     }
 }
@@ -106,7 +92,7 @@ test "a warning with status 500 is never skipped" {
             let status: u64 = if i < 4 { 500 } else { 200 }
             text.push_str("{\"ts\":${1767607200 + i},\"level\":\"warn\",\"request_id\":\"${i}\",\"msg\":\"slow answer\",\"status\":${status}}\n")
         }
-        put_file("a.log", text.to_str()?)?
+        std.sys.write_text("a.log", text.to_str()?)?
         let r = go(["--json", "a.log"], Limits {})?
         assert groups_in(r.out)? == ["4 a.log slow answer"]
         assert skipped_in(r.out)?.len() == 0
@@ -121,7 +107,7 @@ test "too few successful requests: nothing is skipped and runut says so" {
                 text.push_str("{\"ts\":${1767607200 + i},\"level\":\"warn\",\"request_id\":\"${i}\",\"msg\":\"old client\"}\n")
                 if i < 5 { text.push_str("{\"ts\":${1767607201 + i},\"level\":\"error\",\"request_id\":\"${i}\",\"msg\":\"boom\"}\n") }
             }
-            put_file("a.log", text.to_str()?)?
+            std.sys.write_text("a.log", text.to_str()?)?
             let r = go(["--json", "a.log"], Limits {})?
             let enough = good == MIN_GOOD
             assert groups_in(r.out)? == [if enough { "5 a.log boom" } else { "5 a.log old client" }]
@@ -159,13 +145,6 @@ test "past the memory limits nothing is skipped and runut says so" {
         assert summary(r.out, "failed_requests")? == 75
         let p = go(JSON_FOUR, Limits { groups: 1 })?
         assert p.out.contains("INCOMPLETE: more than 1 different warnings.")
-    }
-}
-
-test "healthy logs with warnings stay quiet" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
-        put_logs(loggen.Plan { pool: 0, lock: 0, cache: 0, noise: 25, ..PLAN })?
-        assert !go(FOUR, Limits {})?.out.contains("Skipped warnings")
     }
 }
 

@@ -1,5 +1,3 @@
-/// From the passes to what is shown: groups by first problem, and one example request for each.
-/// The text of a line is only read from the log again when it is needed here.
 namespace runut
 
 pub struct Row {
@@ -8,7 +6,6 @@ pub struct Row {
     pub level: str,
     pub status: u64,
     pub message: str,
-    /// The path as printed.
     pub file: str,
 }
 
@@ -16,22 +13,18 @@ pub struct Group {
     pub service: str,
     pub message: str,
     pub count: u64,
-    /// Requests whose first problem has no readable time.
     pub untimed: u64,
-    /// The earliest and the latest first problem. Only set when `count > untimed`.
+    // Only set when `count > untimed`.
     pub from_ns: i64,
     pub to_ns: i64,
-    /// The first problem of the example request.
     pub example: Hit,
 }
 
 pub struct Grouped {
     pub groups: Vec<Group>,
-    /// Failed requests that belong to a group that did not fit in the limit.
     pub lost: u64,
 }
 
-/// Rows shown for one example request.
 pub const ROWS_MAX: u64 = 20
 priv const ROWS_BEFORE: u64 = 8
 
@@ -44,7 +37,6 @@ priv fn text_of(raw: Option<[u8]>, fallback: str) -> str {
     }
 }
 
-/// Reads one line again. `.None` if the file is not what it was in the first pass.
 priv fn read_row(input: Input, id_name: str, hit: Hit, fd: Option<std.os.Fd>, mut buf: std.bytes.Bytes) -> Option<Row> needs { std.sys.Fs } fails { Stop } {
     let got = read_source(input, hit.file.to_u64(), fd, hit.at, hit.len.to_u64(), mut buf)?
     if got < hit.len.to_u64() { return .None }
@@ -65,7 +57,6 @@ priv const BATCH_BYTES: u64 = 4_194_304
 @derive(Copy)
 priv struct Cut { hit: Hit, from: u64, to: u64 }
 
-/// What decides the group of a request, from the line of its first problem.
 pub struct Label { pub service: str, pub message: str, pub key: str }
 
 pub fn line_label(line: Line, fallback: str) -> Label {
@@ -73,11 +64,6 @@ pub fn line_label(line: Line, fallback: str) -> Label {
     let message = clean(shape(text_of(line.message, NO_MESSAGE)), TEXT_MAX)
     let key = shape_key(service, message)
     Label { service, message, key }
-}
-
-priv fn label_of(data: [u8], id_name: str, fallback: str) -> Option<Label> {
-    let .Some(line) = read_line(data, id_name) else { return .None }
-    .Some(line_label(line, fallback))
 }
 
 priv fn add_request(mut out: Grouped, mut slots: std.SecureMap<str, u64>, hit: Hit, label: Label, max: u64) {
@@ -96,10 +82,8 @@ priv fn add_request(mut out: Grouped, mut slots: std.SecureMap<str, u64>, hit: H
     })
 }
 
-pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Stop } {
-    let slots: std.SecureMap<str, u64> = try { std.SecureMap.new<str, u64>()? } catch {
-        std.sys.IoError { .. } => fail Stop { msg: "cannot get random bytes from the system" },
-    }
+pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs, std.tasks.Tasks } fails { Stop } {
+    let slots: std.SecureMap<str, u64> = std.SecureMap.with_key(st.key)
     let out = Grouped { groups: [], lost: 0 }
     // In file order, so each file is opened once and read forward.
     let order: Vec<Hit> = [h for h in st.first if h.problem]
@@ -112,7 +96,6 @@ pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs
         let fd = open_source(input, file)?
         defer close_source(move fd)
         while i < order.len() && order[i].file.to_u64() == file {
-            // Read some lines one after the other, then let all cores work on their text.
             let cuts: Vec<Cut> = []
             buf.clear()
             while i < order.len() && order[i].file.to_u64() == file && cuts.len() < BATCH_LINES && buf.len() < BATCH_BYTES {
@@ -125,7 +108,9 @@ pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs
             let data: [u8] = buf.view_of()
             let id_name: view str = st.id_name
             let fallback: view str = input.sources[file].service
-            let labels = std.tasks.par_map(cuts.view_of(), |c: Cut| -> Option<Label> { label_of(data[c.from..c.to], id_name, fallback) })
+            let labels = std.tasks.par_map(cuts.view_of(), |c: Cut| -> Option<Label> {
+                if read_line(data[c.from..c.to], id_name) is .Some(line) { .Some(line_label(line, fallback)) } else { .None }
+            })
             for k in 0..cuts.len() {
                 if labels[k] is .Some(label) { add_request(mut out, mut slots, cuts[k].hit, label, st.limits.groups) }
                 else {
@@ -141,10 +126,14 @@ pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs
     move out
 }
 
+// <hex> says more than <n> when both were seen.
+pub fn keep_hex(mut message: str, other: str) {
+    if other.contains("<hex>") && !message.contains("<hex>") { message = other.clone() }
+}
+
 priv fn join_group(mut g: Group, hit: Hit, message: str) {
     g.count += 1
-    // <hex> says more than <n> when both were seen.
-    if message.contains("<hex>") && !g.message.contains("<hex>") { g.message = message.clone() }
+    keep_hex(mut g.message, message)
     if hit.timed {
         let first_timed = g.count - 1 == g.untimed
         if first_timed || hit.ns < g.from_ns { g.from_ns = hit.ns }
@@ -156,15 +145,12 @@ priv fn join_group(mut g: Group, hit: Hit, message: str) {
 pub struct Example {
     pub id: str,
     pub rows: Vec<Row>,
-    /// All lines of the request, shown or not.
     pub total: u64,
     pub before: u64,
     pub after: u64,
-    /// Lines that were dropped because of the memory limit.
     pub lost: u64,
 }
 
-/// Keeps only the lines of the requests in `groups`, sorted by request and then by time.
 pub fn keep_examples(mut st: State, groups: [Group]) {
     let wanted: Vec<bool> = Vec.filled(st.first.len(), false)
     for g in groups { wanted[g.example.id.to_u64()] = true }
@@ -172,15 +158,9 @@ pub fn keep_examples(mut st: State, groups: [Group]) {
     st.hits.sort_by { (a: Hit, b: Hit) -> std.Ordering => if a.id != b.id { a.id.cmp(b.id) } else { hit_order(a, b) } }
 }
 
-/// The example of one group. At most ROWS_MAX lines, around the first problem.
 pub fn example_of(input: Input, mut st: State, g: Group) -> Example needs { std.sys.Fs } fails { Stop } {
     let id = g.example.id
-    let lo: u64 = 0
-    let hi = st.hits.len()
-    while lo < hi {
-        let mid = (lo + hi) / 2
-        if st.hits[mid].id < id { lo = mid + 1 } else { hi = mid }
-    }
+    let lo = st.hits.view_of().partition_point(|h: Hit| -> bool { h.id < id })
     let end = lo
     let mark = lo
     while end < st.hits.len() && st.hits[end].id == id {

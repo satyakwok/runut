@@ -1,4 +1,3 @@
-/// Printing. The text and the JSON output carry the same data.
 namespace runut
 
 pub struct Options {
@@ -8,11 +7,11 @@ pub struct Options {
     pub keep_warnings: bool = false,
 }
 
-pub const GROUPS_SHOWN: u64 = 10
+priv const GROUPS_SHOWN: u64 = 10
+priv fn shown_of(n: u64, all: bool) -> u64 { if all { n } else { std.num.min(n, GROUPS_SHOWN) } }
 
 priv fn plural(n: u64, one: str) -> str { if n == 1 { "1 ${one}" } else { "${commas(n)} ${one}s" } }
 
-/// 1234567 as 1,234,567.
 pub fn commas(n: u64) -> str {
     let digits = "$n"
     let out = std.bytes.Bytes.new()
@@ -23,7 +22,6 @@ pub fn commas(n: u64) -> str {
     out.to_str() ?? ""
 }
 
-/// UTC with milliseconds, `2026-01-05T10:00:01.250Z`.
 pub fn full_time(ns: i64) -> str {
     let ms = std.i64.div_floor(ns, 1_000_000)
     let part = ms - std.i64.div_floor(ms, 1000) * 1000
@@ -32,14 +30,10 @@ pub fn full_time(ns: i64) -> str {
     "${std.time.format_date(dt.date)}T${std.time.format_time(dt.time)}.${digits}Z"
 }
 
-priv fn pad(mut out: std.bytes.Bytes, text: str, width: u64) {
-    out.push_str(text)
-    let n: u64 = 0
-    for _c in text.chars() { n += 1 }
-    while n < width {
-        out.push_byte(' ')
-        n += 1
-    }
+priv fn pad(text: str, width: u64) -> str {
+    let out = ""
+    out.push_pad_end(text, width, std.text.Char(32))
+    out
 }
 
 priv fn text_group(mut out: std.bytes.Bytes, g: Group, e: Example) {
@@ -63,13 +57,13 @@ priv fn text_group(mut out: std.bytes.Bytes, g: Group, e: Example) {
         out.push_str(if is_first(g, r) { "    > " } else { "      " })
         let time = full_time(r.hit.ns)
         let whole = days.len() > 1
-        if !r.hit.timed { pad(mut out, "no time", if whole { 23 } else { 12 }) }
+        if !r.hit.timed { out.push_str(pad("no time", if whole { 23 } else { 12 })) }
         else if whole { out.push_str(time[0..23]) }
         else { out.push_str(time[11..23]) }
         out.push_str("  ")
-        pad(mut out, r.service, wide)
+        out.push_str(pad(r.service, wide))
         out.push_str("  ")
-        pad(mut out, if r.level.is_empty() { "-" } else { r.level }, 5)
+        out.push_str(pad(if r.level.is_empty() { "-" } else { r.level }, 5))
         out.push_str("  ${r.message}")
         if r.status > 0 { out.push_str(" [status ${r.status}]") }
         out.push_str("  ${r.file}:${r.hit.line}\n")
@@ -121,7 +115,6 @@ priv fn json_group(mut out: std.bytes.Bytes, g: Group, e: Example) {
     out.push_bytes(w.view_of())
 }
 
-/// What the user has to know to trust the result, or not.
 priv fn notes_of(input: Input, st: State, grouped: Grouped, fields: Vec<str>) -> Vec<str> {
     let t = st.totals
     let notes: Vec<str> = []
@@ -169,7 +162,6 @@ priv fn notes_of(input: Input, st: State, grouped: Grouped, fields: Vec<str>) ->
     notes
 }
 
-/// 7 of 75 as `9.3%`.
 pub fn percent(n: u64, of: u64) -> str {
     if of == 0 { return "0%" }
     let tenths = (n * 1000 + of / 2) / of
@@ -180,7 +172,7 @@ pub fn percent(n: u64, of: u64) -> str {
 priv fn text_skipped(mut out: std.bytes.Bytes, j: Judge, failed: u64, all: bool) {
     if j.skipped.len() == 0 { return }
     out.push_str("Skipped warnings, about as common in requests that did not fail:\n")
-    let shown = if all { j.skipped.len() } else { std.num.min(j.skipped.len(), GROUPS_SHOWN) }
+    let shown = shown_of(j.skipped.len(), all)
     for s in j.skipped.view_of()[0..shown] {
         let sampled = if j.level > 0 { " sampled" } else { "" }
         out.push_str("  ${s.service}: ${s.message}\n")
@@ -195,7 +187,7 @@ priv fn text_skipped(mut out: std.bytes.Bytes, j: Judge, failed: u64, all: bool)
 priv fn share(n: u64, of: u64) -> f64 { if of == 0 { 0.0 } else { n.to_f64() / of.to_f64() } }
 
 priv fn json_skipped(mut w: std.json.Writer, j: Judge, failed: u64, all: bool) {
-    let shown = if all { j.skipped.len() } else { std.num.min(j.skipped.len(), GROUPS_SHOWN) }
+    let shown = shown_of(j.skipped.len(), all)
     w.key("warnings")
     w.object() { mut w =>
         w.field_bool("compared", j.verdict == Verdict.Done)
@@ -225,10 +217,9 @@ priv fn put(mut out: std.bytes.Bytes) needs { std.sys.Stdio } fails { std.sys.Io
     out.clear()
 }
 
-/// Prints everything. Each group is written as soon as it is ready, so --all stays small in memory.
 pub fn print_report(input: Input, mut st: State, grouped: Grouped, fields: Vec<str>, options: Options) needs { std.sys.Fs, std.sys.Stdio } fails { Stop, std.sys.IoError } {
     let all = grouped.groups.len()
-    let shown = if options.all { all } else { std.num.min(all, GROUPS_SHOWN) }
+    let shown = shown_of(all, options.all)
     keep_examples(mut st, grouped.groups.view_of()[0..shown])
     let out = std.bytes.Bytes.new()
     if options.json { out.push_str("{\"groups\":[") }
@@ -238,6 +229,7 @@ pub fn print_report(input: Input, mut st: State, grouped: Grouped, fields: Vec<s
             if k > 0 { out.push_byte(',') }
             json_group(mut out, grouped.groups[k], e)
         } else { text_group(mut out, grouped.groups[k], e) }
+        // Now, so --all stays small in memory.
         put(mut out)?
     }
     let t = st.totals

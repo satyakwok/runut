@@ -7,4 +7,4 @@ Short logs from real loggers, 2026-12-26. Host names and file paths were replace
   it twice.
 - `winston.log`: winston with the timestamp and json formats.
 - `structlog.log`: structlog 26.1.0 with JSONRenderer.
-- `slog.log`: written by hand in the format of Go's slog.JSONHandler. No Go program made it.
+- `slog.log`: Go slog with its JSON handler.

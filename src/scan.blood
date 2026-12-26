@@ -1,8 +1,5 @@
-/// The two passes. Both walk the inputs in blocks of a fixed size, cut at line ends, and share
-/// each block between the CPU cores.
 namespace runut
 
-/// What runut may keep in memory. Reaching a limit never stops the run, it is reported.
 @derive(Copy)
 pub struct Limits {
     pub block: u64 = 16_777_216,
@@ -10,17 +7,14 @@ pub struct Limits {
     pub id_bytes: u64 = 33_554_432,
     pub hits: u64 = 1_500_000,
     pub groups: u64 = 20_000,
-    /// IDs of requests that are compared with the failed ones, warnings in them, and warnings in
-    /// failed requests. See warnings.blood.
     pub seen: u64 = 500_000,
     pub pairs: u64 = 1_000_000,
     pub warns: u64 = 1_000_000,
 }
 
-/// An ID longer than this is not used.
 pub const ID_MAX: u64 = 200
 
-/// One line of a failed request: where it is, not what it says.
+// Where a line of a failed request is, not what it says, to keep memory small.
 @derive(Copy)
 pub struct Hit {
     pub ns: i64,
@@ -31,9 +25,7 @@ pub struct Hit {
     pub len: u32,
     pub timed: bool,
     pub problem: bool,
-    /// Level error or fatal, or status >= 500: never skipped.
     pub sure: bool,
-    /// For a warning, its place in `State.patterns`.
     pub pattern: u32,
 }
 
@@ -54,40 +46,34 @@ pub struct Totals {
 pub struct State {
     pub limits: Limits,
     pub id_name: str,
+    pub key: std.crypto.SipKey,
     pub totals: Totals,
     pub ids: std.SecureMap<Vec<u8>, ()>,
     pub id_bytes: u64,
-    /// Failed lines whose ID did not fit in the limit.
     pub ids_lost: u64,
     pub hits: Vec<Hit>,
     pub hits_lost: u64,
-    /// Per ID: the first problem, and the number of lines. During the second pass `first` only
-    /// has lines that are never skipped, and `first_any` has the earliest of all.
+    // Per ID. Until choose_first, `first` has only errors and `first_any` also has warnings.
     pub first: Vec<Hit>,
     pub first_any: Vec<Hit>,
     pub counts: Vec<u64>,
     pub judge: Judge,
-    /// Per ID: where its first line came from, if it is a counter ID, and whether other lines
-    /// came from somewhere else.
+    // Per counter ID: where its first line came from, and if others came from somewhere else.
     pub origin: Vec<u64>,
     pub reused: Vec<bool>,
-    /// Files that got shorter or changed while they were read.
     pub changed: bool,
 }
 
 pub fn State.new(limits: Limits, id_name: str, keep_warnings: bool) -> State needs { std.sys.Random } fails { Stop } {
-    let ids: std.SecureMap<Vec<u8>, ()> = try { std.SecureMap.new<Vec<u8>, ()>()? } catch {
-        std.sys.IoError { .. } => fail Stop { msg: "cannot get random bytes from the system" },
-    }
     let key = std.crypto.SipKey.random() ?? fail Stop { msg: "cannot get random bytes from the system" }
     State {
-        judge: Judge.new(key, !keep_warnings), origin: [], reused: [], first_any: [],
-        limits, id_name: id_name.clone(), totals: Totals {}, ids, id_bytes: 0, ids_lost: 0,
+        key, judge: Judge.new(key, !keep_warnings), origin: [], reused: [], first_any: [],
+        limits, id_name: id_name.clone(), totals: Totals {}, ids: std.SecureMap.with_key(key), id_bytes: 0, ids_lost: 0,
         hits: [], hits_lost: 0, first: [], counts: [], changed: false,
     }
 }
 
-/// Lines without a readable time come last: they cannot be put in order between files.
+// Lines without a time cannot be put in order between files, so they come last.
 pub fn hit_order(a: Hit, b: Hit) -> std.Ordering {
     if a.timed != b.timed { return if a.timed { .Less } else { .Greater } }
     if a.timed && a.ns != b.ns { return a.ns.cmp(b.ns) }
@@ -101,39 +87,32 @@ priv struct Stripe { from: u64, to: u64 }
 priv struct Found {
     totals: Totals,
     ids: Vec<Vec<u8>>,
-    /// Sampled hashes of all IDs, and of the failed ones.
+    // Sampled hashes of all IDs, and of the failed ones.
     seen: Vec<u64>,
     failed: Vec<u64>,
 }
 
-/// What one part of a block gives in the second pass.
 priv struct Hits {
     lines: u64,
     hits: Vec<Hit>,
-    /// Warning patterns in this part. `Hit.pattern` and `Pair.pattern` point into it.
+    // Hit.pattern and Pair.pattern are indexes in this list.
     patterns: Vec<Pattern>,
     pairs: Vec<Pair>,
     marks: Vec<Mark>,
 }
 
-/// A line with a counter ID, and a hash of its file, service and process.
 @derive(Copy)
 priv struct Mark { id: u32, origin: u64 }
 
-/// What every core needs to read in the second pass.
 @derive(Copy)
 priv struct Look { judge: bool, mask: u64, file: u64, key: std.crypto.SipKey }
 
-priv fn id_bytes_of(raw: [u8]) -> Vec<u8> {
-    if std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len { return raw.to_vec() }
-    std.bytes.of_str(unescape(raw))
-}
+priv fn has_escape(raw: [u8]) -> bool { std.bytes.find_byte(raw, 0, raw.len, '\\') < raw.len }
 
-/// The same on every run and every machine, so a sample is too.
-priv fn id_hash(raw: [u8]) -> u64 {
-    if std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len { return std.hash.xxh64(raw, 0) }
-    std.hash.xxh64(id_bytes_of(raw), 0)
-}
+priv fn id_bytes_of(raw: [u8]) -> Vec<u8> { if has_escape(raw) { std.bytes.of_str(unescape(raw)) } else { raw.to_vec() } }
+
+// No random seed, so the sample is the same on every run.
+priv fn id_hash(raw: [u8]) -> u64 { if has_escape(raw) { std.hash.xxh64(id_bytes_of(raw), 0) } else { std.hash.xxh64(raw, 0) } }
 
 priv fn find_failed(data: [u8], id_name: str, judge: bool, mask: u64) -> Found {
     let t = Totals {}
@@ -198,17 +177,15 @@ priv fn find_hits(data: [u8], id_name: str, ids: std.SecureMap<Vec<u8>, ()>, goo
         let .Some(line) = read_line(data[start..end], id_name) else { continue }
         let .Some(raw) = line.id else { continue }
         if raw.len > ID_MAX { continue }
-        let plain = std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len
-        let slot = if plain { ids.index_of_slice_opt(raw) } else { ids.index_of_slice_opt(id_bytes_of(raw)) }
+        let slot = if has_escape(raw) { ids.index_of_slice_opt(id_bytes_of(raw)) } else { ids.index_of_slice_opt(raw) }
         let warning = line.problem() && !line.failed()
-        if slot is .None {
+        let .Some(id) = slot else {
             if !look.judge || !warning { continue }
             let h = id_hash(raw)
             if h & look.mask != 0 || !in_sorted(good, h) { continue }
             out.pairs.push(Pair { pattern: pattern_of(mut out.patterns, mut known, line, fallback), hash: h })
             continue
         }
-        let .Some(id) = slot else { continue }
         let (ns, timed): (i64, bool) = if line.when is .At { ns } { (ns, true) } else { (0, false) }
         out.hits.push(Hit {
             ns, at: start, line: out.lines, id: id.to_u32(), file: 0, len: (end - start).to_u32(),
@@ -232,7 +209,6 @@ priv fn pattern_of(mut list: Vec<Pattern>, mut known: std.SecureMap<str, u32>, l
     k
 }
 
-/// Cuts `data` at line ends into at most `width` parts.
 priv fn stripes_of(data: [u8], width: u64) -> Vec<Stripe> {
     let step = std.num.max(data.len / std.num.max(width, 1) + 1, 65_536)
     let out: Vec<Stripe> = []
@@ -284,10 +260,9 @@ priv fn first_block(data: [u8], mut st: State) needs { std.tasks.Tasks } {
     }
 }
 
-/// Returns the number of lines in the block.
 priv fn second_block(data: [u8], file: u64, fallback: str, at: u64, line: u64, mut st: State) -> u64 needs { std.tasks.Tasks } {
     let parts = stripes_of(data, std.tasks.Tasks.width())
-    let look = Look { judge: st.judge.on, mask: st.judge.mask(), file, key: st.judge.key }
+    let look = Look { judge: st.judge.on, mask: st.judge.mask(), file, key: st.key }
     let name: view str = st.id_name
     let ids: view std.SecureMap<Vec<u8>, ()> = st.ids
     let good: [u64] = st.judge.good.view_of()
@@ -316,7 +291,6 @@ priv fn second_block(data: [u8], file: u64, fallback: str, at: u64, line: u64, m
     lines
 }
 
-/// Walks every input once. `second` says which pass.
 priv fn walk(input: Input, second: bool, mut st: State) needs { std.sys.Fs, std.tasks.Tasks } fails { Stop } {
     let buf = std.bytes.Bytes.new()
     for k in 0..input.sources.len() {
@@ -336,7 +310,7 @@ priv fn walk(input: Input, second: bool, mut st: State) needs { std.sys.Fs, std.
                 end = if std.bytes.rfind_byte(data, '\n') is .Some(nl) { nl + 1 } else { 0 }
             }
             if end == 0 {
-                // One line is longer than a whole block. Look for its end, keep nothing of it.
+                // One line is longer than a whole block.
                 at += got
                 while at < len {
                     let more = read_source(input, k, fd, at, std.num.min(st.limits.block, len - at), mut buf)?
@@ -377,14 +351,12 @@ pub fn scan(input: Input, mut st: State) needs { std.sys.Fs, std.tasks.Tasks } f
     choose_first(mut st)
 }
 
-/// The names of the top-level fields, for the message that no ID field was found.
 pub fn fields_seen(input: Input, block: u64, max: u64) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
     let names: Vec<str> = []
     let buf = std.bytes.Bytes.new()
     for k in 0..input.sources.len() {
         let fd = open_source(input, k)?
         defer close_source(move fd)
-        // The first block of each file is enough to help the user pick a name.
         let got = read_source(input, k, fd, 0, std.num.min(block, input.sources[k].len), mut buf)?
         if got == 0 { continue }
         let data: [u8] = buf.view_of()

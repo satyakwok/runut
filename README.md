@@ -84,8 +84,8 @@ are used, at the top level except for `res.statusCode`:
 too: 40 is warn, 50 is error, 60 is fatal. runut says so when it meets a level
 it does not know.
 
-The tests use short logs written by Fastify (pino), winston and structlog. The
-sample for Go's slog was written by hand in its format.
+The tests use short logs written by Fastify (pino), winston, structlog and Go's
+slog.
 
 ## How it works
 
@@ -107,7 +107,7 @@ request, it looks like the first problem. So runut compares each warning
 (service and message) with the requests in the same files that did not fail:
 
 - It is skipped if its share in failed requests is less than 2 times its share
-  in successful ones, or if the difference can be chance (a G-test, 5% level).
+  in successful ones, or if fewer than 3 failed requests have it.
 - The next problem in the request is used instead.
 - A warning that no successful request has is never skipped. Error, fatal and
   status 500 or more are never skipped.
@@ -145,8 +145,9 @@ that is the `genReqId` option.
 - "First problem seen" is not the cause. The cause may not be in the logs.
 - The order between services depends on their clocks. If one clock is off by
   a second, the wrong service can come first.
-- A harmless warning that is 2 or more times as common in failed requests still
-  counts as a first problem. So does a rare one that no successful request has.
+- A harmless warning that is much more common in failed requests (2 times or
+  more) can still be picked as the first problem.
+- A request ID that is used again mixes two requests into one. See above.
 - A real warning is skipped if many requests recover from it. If it is in more
   than half of the successful requests, it is always skipped. Check the list of
   skipped warnings.

@@ -1,24 +1,18 @@
-/// Opening the logs. Files are only ever opened for reading. Input that can be read once (stdin,
-/// a pipe) is copied to a private temp file, because runut reads everything twice.
 namespace runut
 
-/// A message for the user; the program stops with exit code 2.
 pub struct Stop { pub msg: str }
 
 pub struct Source {
     pub path: std.path.OsPath,
-    /// The path as printed, already cleaned.
     pub shown: str,
-    /// Used when a line has no service field.
     pub service: str,
-    /// Where this input starts in the temp file; 0 for a plain file.
+    // Offset in the temp file.
     pub base: u64,
-    /// Size when opened. Lines added later are not read, so both passes see the same lines.
+    // Size when opened, so both passes see the same lines of a growing file.
     pub len: u64,
     pub copied: bool,
 }
 
-/// What is known about the disk under the temp file.
 @derive(Copy, Eq)
 pub enum Place { Disk, Ram, Unknown }
 
@@ -33,13 +27,10 @@ pub linear struct Input {
 
 pub fn Input.close(move input: Input) needs { std.sys.Fs } {
     let Input { copy, .. } = move input
-    match move copy {
-        .Some(fd) => std.sys.Fs.close_quiet(move fd),
-        .None => (),
-    }
+    close_source(move copy)
 }
 
-/// `\040` and the like in a mount path.
+// Mount paths have `\040` for a space.
 priv fn mount_path(raw: str) -> str {
     let b: [u8] = raw
     let out = std.bytes.Bytes.new()
@@ -57,7 +48,6 @@ priv fn mount_path(raw: str) -> str {
     out.to_str() ?? ""
 }
 
-/// Whether `dir` is on a file system kept in memory, from the text of /proc/self/mountinfo.
 pub fn place_of(mounts: str, dir: str) -> Place {
     let best: u64 = 0
     let place = Place.Unknown
@@ -80,7 +70,6 @@ pub fn place_of(mounts: str, dir: str) -> Place {
     place
 }
 
-/// Folders to try for the temp file, the user's choice first.
 priv fn temp_dirs() -> Vec<str> needs { std.sys.Env } {
     let dirs: Vec<str> = []
     if std.sys.Env.var("TMPDIR") is .Some(d) && d.starts_with("/") { dirs.push(d.clone()) }
@@ -108,7 +97,6 @@ priv fn create_in(dir: str) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Ran
     .Some(move fd)
 }
 
-/// Opens the temp file on a disk if there is one, else in whatever folder works.
 priv fn open_copy(mut input: Input) needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { Stop } {
     if input.copy.is_some() { return }
     let mounts = std.sys.Fs.read_text("/proc/self/mountinfo") ?? ""
@@ -120,10 +108,7 @@ priv fn open_copy(mut input: Input) needs { std.sys.Fs, std.sys.Env, std.sys.Ran
             if dir.is_empty() || place_of(mounts, dir) != want { continue }
             match create_in(dir) {
                 .Some(fd) => {
-                    match std.mem.replace(mut input.copy, .Some(move fd)) {
-                        .Some(old) => std.sys.Fs.close_quiet(move old),
-                        .None => (),
-                    }
+                    close_source(std.mem.replace(mut input.copy, .Some(move fd)))
                     input.copy_dir = dir.clone()
                     input.copy_place = want
                     return
@@ -137,7 +122,7 @@ priv fn open_copy(mut input: Input) needs { std.sys.Fs, std.sys.Env, std.sys.Ran
 
 priv const COPY_CHUNK: u64 = 1_048_576
 
-/// Copies one stream to the end of the temp file. `from` is `.None` for stdin.
+// Everything is read twice, and a stream can only be read once.
 priv fn copy_stream(mut input: Input, from: Option<std.path.OsPath>, shown: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } fails { Stop } {
     open_copy(mut input)?
     let base = input.copy_len
@@ -166,7 +151,6 @@ priv fn save(mut input: Input, mut chunk: std.bytes.Bytes) needs { std.sys.Fs } 
     chunk.clear()
 }
 
-/// Opens every operand, `-` being stdin. The caller closes the result.
 pub fn open_inputs(paths: Vec<std.path.OsPath>) -> Input needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } fails { Stop } {
     let input = Input {
         sources: [], copy: .None, copy_len: 0, copy_dir: "", copy_place: .Unknown, repeated: 0,
@@ -208,14 +192,11 @@ pub fn open_inputs(paths: Vec<std.path.OsPath>) -> Input needs { std.sys.Fs, std
     move input
 }
 
-/// Reads `len` bytes at `at` of a source into `into`, replacing its content.
 pub fn read_source(input: Input, k: u64, fd: Option<std.os.Fd>, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { Stop } {
     into.clear()
     append_source(input, k, fd, at, len, mut into)?
 }
 
-/// Like `read_source`, but adds to `into`. `fd` is the open plain file; a copied source reads
-/// from the temp file instead.
 pub fn append_source(input: Input, k: u64, fd: Option<std.os.Fd>, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { Stop } {
     let src = input.sources[k]
     try {

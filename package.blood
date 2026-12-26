@@ -1,4 +1,3 @@
-/// `runut`: finds failed requests in JSON logs and groups them by the first problem seen.
 Package {
     name: "runut"
     version: "0.1.0"

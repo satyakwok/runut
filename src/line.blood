@@ -1,4 +1,3 @@
-/// One log line: the few fields runut needs, borrowed from the line itself.
 namespace runut
 
 @derive(Copy, Eq)
@@ -7,10 +6,10 @@ pub enum Level { Missing, Low, Warn, Error, Fatal, Unknown }
 @derive(Copy, Eq)
 pub enum When { Missing, Unreadable, At { ns: i64 } }
 
-/// Text fields hold the raw JSON string body, still escaped.
+// Text fields are still escaped.
 pub struct Line {
     pub id: Option<[u8]>,
-    /// Place of the ID field in the list of names, 0 is `request_id` or the --id name.
+    // Index in ID_NAMES, or 0 for the --id name.
     pub id_rank: u64,
     pub when: When,
     pub level: Level,
@@ -18,13 +17,10 @@ pub struct Line {
     pub status: u64,
     pub service: Option<[u8]>,
     pub message: Option<[u8]>,
-    /// The process, as pino writes it. Only used to notice that an ID is used twice.
     pub pid: [u8],
 }
 
 pub const ID_NAMES: [str; 6] = ["request_id", "requestId", "trace_id", "traceId", "correlation_id", "reqId"]
-pub const TIME_NAMES: [str; 4] = ["time", "ts", "timestamp", "@timestamp"]
-pub const LEVEL_NAMES: [str; 3] = ["level", "severity", "lvl"]
 
 priv const NO_RANK: u64 = 99
 
@@ -63,23 +59,12 @@ priv fn slot_of(key: [u8], id_name: str) -> (Slot, u64) {
         14 => if std.bytes.eq(key, "correlation_id") { (.Id, 4) } else { (.Other, 0) },
         _ => (.Other, 0),
     }
-    // --id replaces the built-in names, it does not add to them.
     if !id_name.is_empty() && found.0 == Slot.Id { return (.Other, 0) }
     found
 }
 
-priv fn same_word(raw: [u8], word: str) -> bool {
-    let w: [u8] = word
-    if raw.len != w.len { return false }
-    for i in 0..w.len {
-        let c = raw[i]
-        let low = if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
-        if low != w[i] { return false }
-    }
-    true
-}
+priv fn same_word(raw: [u8], word: str) -> bool { std.bytes.eq_ignore_ascii_case(raw, 0, raw.len, word) }
 
-/// `warning` and `critical` are how Python writes warn and fatal.
 priv fn level_of(raw: [u8]) -> Level {
     if same_word(raw, "info") || same_word(raw, "debug") || same_word(raw, "trace") || same_word(raw, "notice") { return .Low }
     if same_word(raw, "warn") || same_word(raw, "warning") { return .Warn }
@@ -88,36 +73,26 @@ priv fn level_of(raw: [u8]) -> Level {
     if raw.len == 0 { .Missing } else { .Unknown }
 }
 
-/// The numbers pino and bunyan write. Other numbers mean other things in other loggers.
+priv fn pino_level(raw: [u8]) -> str {
+    if raw.len != 2 || raw[1] != '0' { return "" }
+    match raw[0] { '1' => "trace", '2' => "debug", '3' => "info", '4' => "warn", '5' => "error", '6' => "fatal", _ => "" }
+}
+
 priv fn level_number(raw: [u8]) -> Level {
-    if raw.len != 2 || raw[1] != '0' { return .Unknown }
-    match raw[0] {
-        '1' | '2' | '3' => .Low,
-        '4' => .Warn,
-        '5' => .Error,
-        '6' => .Fatal,
-        _ => .Unknown,
-    }
+    let name = pino_level(raw)
+    if name.is_empty() { .Unknown } else { level_of(name) }
 }
 
-/// The level as shown. pino's numbers get their names.
 pub fn Line.level_shown(l: Line) -> str {
-    let raw = l.level_text
-    if raw.len == 2 && raw[1] == '0' {
-        let name = match raw[0] {
-            '1' => "trace", '2' => "debug", '3' => "info", '4' => "warn", '5' => "error", '6' => "fatal", _ => "",
-        }
-        if !name.is_empty() { return name }
-    }
-    clean(std.text.from_utf8_lossy(raw), 12)
+    let name = pino_level(l.level_text)
+    if name.is_empty() { clean(std.text.from_utf8_lossy(l.level_text), 12) } else { name }
 }
 
-/// Unix time in seconds or milliseconds. The size tells them apart: both ranges start in 1973,
-/// and a number outside them is not taken as a time.
-pub fn unix_time(raw: [u8]) -> When {
+// The size tells seconds from milliseconds: both ranges start in 1973.
+priv fn unix_time(raw: [u8]) -> When {
     let whole: i64 = 0
     let i: u64 = 0
-    while i < raw.len && raw[i] >= '0' && raw[i] <= '9' {
+    while i < raw.len && std.text.is_ascii_digit(raw[i]) {
         if i >= 14 { return .Unreadable }
         whole = whole * 10 + (raw[i] - 48u8).to_i64()
         i += 1
@@ -135,7 +110,7 @@ pub fn unix_time(raw: [u8]) -> When {
         if i == raw.len { return .Unreadable }
         let part = unit / 10
         while i < raw.len {
-            if raw[i] < '0' || raw[i] > '9' { return .Unreadable }
+            if !std.text.is_ascii_digit(raw[i]) { return .Unreadable }
             ns += part * (raw[i] - 48u8).to_i64()
             part = part / 10
             i += 1
@@ -145,9 +120,8 @@ pub fn unix_time(raw: [u8]) -> When {
 }
 
 priv fn text_time(raw: [u8]) -> When {
-    let all_number = raw.len > 0
-    for c in raw { if (c < '0' || c > '9') && c != '.' { all_number = false; break } }
-    if all_number { return unix_time(raw) }
+    let is_number = for c in raw { if !std.text.is_ascii_digit(c) && c != '.' { break false } } else { raw.len > 0 }
+    if is_number { return unix_time(raw) }
     let text = std.json.key_str(raw) ?? return .Unreadable
     try { When.At { ns: std.time.parse_rfc3339(text)?.ns } } catch { std.Malformed { .. } => When.Unreadable }
 }
@@ -162,7 +136,6 @@ priv fn status_of(raw: [u8]) -> u64 {
     n
 }
 
-/// Reads one line. `.None` means it is not one whole JSON object.
 pub fn read_line(src: [u8], id_name: str) -> Option<Line> {
     try { .Some(read_object(src, id_name)?) } catch { std.json.Bad { .. } => .None }
 }
@@ -203,7 +176,7 @@ priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
             p.skip_value()?
             continue
         }
-        // Slices of `src` instead of the parser's own views, so they can be kept in `line`.
+        // Slices of `src`, because the parser's own views end with the parser.
         let from = p.offset()
         p.skip_value()?
         let raw = if is_text { src[from + 1..p.offset() - 1] } else { src[from..p.offset()] }
@@ -246,22 +219,19 @@ priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
 pub fn Line.failed(l: Line) -> bool { l.level == Level.Error || l.level == Level.Fatal || l.status >= 500 }
 pub fn Line.problem(l: Line) -> bool { l.level == Level.Warn || Line.failed(l) }
 
-/// Whether an ID looks like a counter that starts again with every process: `17`, `req-2`,
-/// `job_12`, and `req-1k`, because Fastify counts in base 36.
+// `17`, `req-2`, `job_12`, and `req-1k`, because Fastify counts in base 36.
 pub fn counter_id(raw: [u8]) -> bool {
     if raw.len == 0 || raw.len > 12 { return false }
     if std.bytes.starts_with(raw, "req-") && raw.len > 4 && raw.len <= 10 {
-        let plain = for c in raw[4..raw.len] { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) { break false } } else { true }
+        let plain = for c in raw[4..raw.len] { if !std.text.is_ascii_digit(c) && !std.text.is_ascii_lower(c) { break false } } else { true }
         if plain { return true }
     }
     let i: u64 = 0
-    while i < raw.len && ((raw[i] >= 'a' && raw[i] <= 'z') || (raw[i] >= 'A' && raw[i] <= 'Z')) { i += 1 }
+    while i < raw.len && std.text.is_ascii_alpha(raw[i]) { i += 1 }
     if i > 0 && i < raw.len && (raw[i] == '-' || raw[i] == '_' || raw[i] == ':' || raw[i] == '#') { i += 1 }
     let digits = raw.len - i
     if digits == 0 || digits > 7 { return false }
-    for c in raw[i..raw.len] { if c < '0' || c > '9' { return false } }
-    true
+    for c in raw[i..raw.len] { if !std.text.is_ascii_digit(c) { break false } } else { true }
 }
 
-/// The unescaped text of a raw JSON string body.
 pub fn unescape(raw: [u8]) -> str { std.json.key_str(raw) ?? "" }
