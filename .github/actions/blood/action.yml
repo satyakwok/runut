@@ -5,10 +5,10 @@ runs:
   steps:
     - shell: bash
       env:
-        BLOOD_VERSION: "0.0.23"
-        # The commit of the v0.0.23 tag of anomalyco/blood, and the SHA-256 of its installer.
-        BLOOD_COMMIT: f3fc22cb0beab5bef698feaf274a7d472deb61af
-        INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
+        BLOOD_VERSION: "0.0.24"
+        # The commit of the v0.0.24 tag of anomalyco/blood, and the SHA-256 of its installer.
+        BLOOD_COMMIT: 41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
+        INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
       run: |
         clang --version
         curl -fsSL --retry 5 --retry-delay 3 -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_COMMIT/tools/install/install.sh"

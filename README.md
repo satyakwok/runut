@@ -64,7 +64,7 @@ To type only `runut`, `~/.local/bin` has to be in your `PATH`.
 
 ### Build from source
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and Clang 16 or
+You need [Blood](https://github.com/anomalyco/blood) 0.0.24 and Clang 16 or
 newer. On macOS you need version 15 or newer and Apple silicon.
 
 ```sh
