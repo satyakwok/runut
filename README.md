@@ -4,6 +4,13 @@ Finds failed requests in JSON or logfmt logs, groups them by the first problem
 seen, and shows one example timeline for each group. You do not give it a
 request ID or a healthy log to compare with.
 
+**[runut.satyakwok.dev](https://runut.satyakwok.dev)**: see how it works, or
+try it on your own log. It runs in the page, and your log stays in your browser.
+
+[Example](#example) | [Install](#install) | [Use](#use) |
+[What it reads](#what-it-reads) | [How it works](#how-it-works) |
+[Limits](#limits)
+
 ## Example
 
 Four services log the same requests. `gateway` has the most errors, but it
@@ -32,21 +39,13 @@ $ runut gateway.log orders.log payments.log stock.log
 ```
 
 `>` marks the first problem seen. `[...]` stands for two more groups, of 25 and
-10 requests. The logs are made by the generator in this repo. To make
-them yourself, build from source and run in the repo:
-
-```sh
-mkdir logs
-blood run loggen.main -- logs 7 3000 40 25 10
-cd logs
-runut gateway.log orders.log payments.log stock.log
-```
+10 requests. The logs come from the [generator](#development) in this repo.
 
 ## Install
 
-There are files for Linux: `linux-x86_64` and `linux-arm64`. They are static, so
-they run on any distro. On macOS, build from source. Set `name` to the one you
-need:
+On Linux, download the program. It is one static file, so it runs on any distro.
+On arm64, change `x86_64` in the first line to `arm64`. On macOS,
+[build from source](#build-from-source).
 
 ```sh
 name=runut-0.1.0-linux-x86_64
@@ -76,18 +75,24 @@ cp runut ~/.local/bin/
 
 ## Use
 
-```text
-runut [--id NAME] [--all] [--json] [--keep-warnings] [FILE...]
+Give it the logs of all services that handle the same requests:
+
+```sh
+runut gateway.log orders.log payments.log
+runut --json *.log
+cat app.log | runut
 ```
 
-- With no file, or with `-`, it reads standard input.
-- `--id NAME` sets the field that holds the request ID.
-- `--all` shows all groups, not only the 10 biggest.
-- `--json` prints the same data as JSON.
-- `--keep-warnings` uses every warning, also the common ones. See below.
-- `--version` prints the version. Please add it to bug reports.
-- Exit code 0 means it ran, also when it found failures. 2 means wrong use
-  or a file that cannot be read.
+| Option | What it does |
+|---|---|
+| `--id NAME` | sets the field that holds the request ID |
+| `--all` | shows all groups, not only the 10 biggest |
+| `--json` | prints the same data as JSON |
+| `--keep-warnings` | uses every warning, also the [common ones](#common-warnings-are-skipped) |
+| `--version` | prints the version. Please add it to bug reports |
+
+With no file, or with `-`, it reads standard input. Exit code 0 means it ran,
+also when it found failures. 2 means wrong use or a file that cannot be read.
 
 ## What it reads
 
@@ -117,7 +122,9 @@ Levels can be words or the numbers of pino.
    values and numbers in the message are replaced by `<id>`, `<hex>` and
    `<n>`.
 
-**Common warnings are skipped.** A warning can be in every kind of request. So
+### Common warnings are skipped
+
+A warning can be in every kind of request. So
 runut compares it with the requests that did not fail. It is skipped if its
 share in failed requests is less than 2 times its share in successful ones, or
 if fewer than 3 failed requests have it. A warning that no successful request
@@ -132,11 +139,15 @@ Skipped warnings, about as common in requests that did not fail:
   Use --keep-warnings to use them.
 ```
 
-**Short IDs stay in one process.** Fastify counts `req-1`, `req-2` and so on in
+### Short IDs stay in one process
+
+Fastify counts `req-1`, `req-2` and so on in
 each process. So a short counter ID only joins lines with the same file and the
 same `pid`. Longer IDs join lines in all files.
 
-**Failed lines without a request ID** are grouped by service and message in a
+### Failed lines without a request ID
+
+They are grouped by service and message in a
 part of their own. That part shows failures, not first problems.
 
 ## A test with real services
@@ -146,6 +157,11 @@ locked database, a stopped service and a frozen one. 1,241 requests failed.
 runut found all of them and put 1,215 in the right group. The other 26 were
 wrong because the service that was stuck logged nothing while it waited, so
 another service logged a problem first.
+
+## Speed
+
+192 MiB of generated logs (1.4 million lines, 12 cores, files already in the
+page cache) took 0.60 s and 23 MB of memory with the Linux file.
 
 ## Limits
 
@@ -166,19 +182,26 @@ another service logged a problem first.
   groups, and skips lines longer than 16 MiB. It compares warnings in at most
   500,000 requests, then in a sample. The output says when a limit is reached.
 
-192 MiB of generated logs (1.4 million lines, 12 cores, files already in the
-page cache) took 0.60 s and 23 MB of memory with the Linux file.
-
 Log files are never changed. Standard input is copied to a private temp file,
 because runut reads everything twice. The file is gone when runut ends.
 
-## Tests
+## Development
 
 ```sh
 blood check
 blood test
 blood lint
 ```
+
+To make the logs of the example:
+
+```sh
+mkdir logs
+blood run loggen.main -- logs 7 3000 40 25 10
+```
+
+The website is in `site/` and `web/`. `site/build.sh OUT` tests it and builds it
+into the folder `OUT`. It also needs Node and `wasm-ld`, which is part of LLD.
 
 ## License
 
