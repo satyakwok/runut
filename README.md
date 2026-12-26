@@ -163,6 +163,8 @@ an ID that is unique. In Fastify that is the `genReqId` option.
 - A real warning is skipped if many requests recover from it. If it is in more
   than half of the successful requests, it is always skipped. Check the list of
   skipped warnings.
+- A service that is frozen or waits for a long time logs nothing. Then another
+  service gets the first problem.
 - A failure that logs no error level and no status of 500 or more is not
   seen.
 - Lines are joined only when the ID values are equal. If one service logs
@@ -179,7 +181,7 @@ runut keeps at most 500,000 failed requests, 1,500,000 of their lines and
 reached, the output says what is incomplete.
 
 On 192 MiB of generated logs (1.4 million lines, 12 cores, files already in
-the page cache) it took 0.55 s and 28 MB of memory. A test that went over the
+the page cache) it took 0.58 s and 28 MB of memory. A test that went over the
 limits, with 500,000 failed requests in 394 MB, peaked at 285 MB.
 
 Files are only read, never changed. Standard input is copied to a temp file
