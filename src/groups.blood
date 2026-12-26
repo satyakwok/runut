@@ -170,8 +170,7 @@ pub fn example_of(input: Input, mut st: State, g: Group) -> Example needs { std.
     let from = if end - lo <= ROWS_MAX || mark - lo <= ROWS_BEFORE { lo } else { std.num.min(mark - ROWS_BEFORE, end - ROWS_MAX) }
     let to = std.num.min(end, from + ROWS_MAX)
     let total = st.counts[id.to_u64()]
-    let name = clean(std.text.from_utf8_lossy(st.ids.keys_view()[id.to_u64()]), ID_MAX)
-    let out = Example { id: name, rows: [], total, before: from - lo, after: end - to, lost: total - (end - lo) }
+    let out = Example { id: st.shown_id(id), rows: [], total, before: from - lo, after: end - to, lost: total - (end - lo) }
     let buf = std.bytes.Bytes.new()
     for i in from..to {
         let hit = st.hits[i]

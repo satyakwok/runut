@@ -31,14 +31,24 @@ test "structlog, winston and slog" {
     }
 }
 
-test "counter IDs used by two services or after a restart give a warning" {
+test "counter IDs are never joined between files or processes" {
     provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         // One file, but the process started twice.
-        assert on(["fastify-api.log"])?.contains("WARNING: 2 of 2 failed requests may be mixed up.")
-        assert on(["fastify-api.log", "fastify-web.log"])?.contains("like 'req-2'")
-        assert !on(["fastify-web.log"])?.contains("WARNING")
-        // A long ID in two files is normal, that is how services share it.
-        assert !on(["winston.log", "structlog.log", "slog.log"])?.contains("WARNING")
+        let restarted = on(["fastify-api.log"])?
+        assert groups_in(restarted)? == ["2 api db timeout after <n>ms, retry <n>", "2 api cache miss"]
+        assert summary(on(["fastify-api.log", "fastify-web.log"])?, "failed_requests")? == 6
+        assert restarted.contains("\"id\":\"req-2\"") && !restarted.contains("WARNING")
+    }
+}
+
+test "a counter ID without a pid gives a warning, a long ID joins all files" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        for (id, requests) in [("req-2", 2u64), ("63cbe1e459320dd7", 1)] {
+            for name in ["a.log", "b.log"] { std.sys.write_text(name, "{\"level\":\"error\",\"reqId\":\"${id}\"}\n")? }
+            let out = go(["--json", "a.log", "b.log"], Limits {})?.out
+            assert summary(out, "failed_requests")? == requests
+            assert out.contains("WARNING: 2 of 2 failed requests have a short counter ID, like 'req-2',") == (requests == 2)
+        }
     }
 }
 

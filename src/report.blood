@@ -118,15 +118,10 @@ priv fn json_group(mut out: std.bytes.Bytes, g: Group, e: Example) {
 priv fn notes_of(input: Input, st: State, grouped: Grouped, fields: Vec<str>) -> Vec<str> {
     let t = st.totals
     let notes: Vec<str> = []
-    let mixed: u64 = 0
-    let sample = ""
-    for i in 0..st.reused.len() {
-        if !st.reused[i] { continue }
-        mixed += 1
-        if sample.is_empty() { sample = clean(std.text.from_utf8_lossy(st.ids.keys_view()[i]), 20) }
-    }
-    if mixed > 0 {
-        notes.push("WARNING: ${commas(mixed)} of ${plural(st.ids.len(), "failed request")} may be mixed up. They have a short counter ID, like '${sample}', that is used in more than one file, service or process. Fastify and others start counting again in each process, so one ID can be several requests. runut cannot tell them apart. Use a log of one service and one run, or log an ID that is unique.")
+    // The key of a counter ID ends with the pid, so with a zero byte if there is none.
+    let no_pid: Vec<u32> = [k.to_u32() for k in 0..st.ids.len() if std.bytes.ends_with(st.ids.keys_view()[k], b"\x00")]
+    if no_pid.len() > 0 {
+        notes.push("WARNING: ${commas(no_pid.len())} of ${plural(st.ids.len(), "failed request")} have a short counter ID, like '${st.shown_id(no_pid[0])}', and no pid in the log. If the service was started again during a log, the same ID can be two requests mixed into one. Use a log of one run, or log an ID that is unique.")
     }
     match st.judge.verdict {
         .TooFew => notes.push("Only ${plural(st.judge.good.len(), "successful request")} to compare with, ${MIN_GOOD} are needed. So no warning was skipped, and a first problem that is a warning may be a harmless one."),

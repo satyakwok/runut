@@ -1,7 +1,10 @@
 namespace runut
+
 pub struct Pattern { pub service: str, pub message: str }
+
 @derive(Copy, Eq, Ord)
 pub struct Pair { pub pattern: u32, pub hash: u64 }
+
 // Also for the patterns past the limit.
 pub const NO_PATTERN: u32 = 4_294_967_295
 
@@ -53,6 +56,7 @@ pub fn Judge.add_seen(mut j: Judge, seen: Vec<u64>, failed: Vec<u64>, max: u64) 
     for h in failed { if h & mask == 0 { j.failed.push(h) } }
     if j.seen.len() > max * 2 || j.failed.len() > max * 2 { squeeze(mut j, max) }
 }
+
 priv fn squeeze(mut j: Judge, max: u64) {
     j.seen.sort()
     j.seen.dedup()
@@ -66,6 +70,7 @@ priv fn squeeze(mut j: Judge, max: u64) {
     j.failed.dedup()
     j.failed.retain { h => h & mask == 0 }
 }
+
 pub fn Judge.end_first_pass(mut j: Judge, max: u64) {
     if !j.on { return }
     squeeze(mut j, max)
@@ -74,6 +79,7 @@ pub fn Judge.end_first_pass(mut j: Judge, max: u64) {
     seen.retain { h => !in_sorted(failed, h) }
     j.good = seen
 }
+
 pub fn Judge.add_patterns(mut j: Judge, more: Vec<Pattern>, max: u64) -> Vec<u32> {
     let places: Vec<u32> = []
     for p in more {
@@ -95,6 +101,7 @@ pub fn Judge.add_patterns(mut j: Judge, more: Vec<Pattern>, max: u64) -> Vec<u32
     }
     places
 }
+
 pub fn Judge.fit(mut j: Judge, pairs: u64, warns: u64) {
     if !j.on { return }
     if j.pairs.len() >= pairs {
@@ -117,14 +124,17 @@ pub fn Judge.fit(mut j: Judge, pairs: u64, warns: u64) {
         }
     }
 }
+
 priv fn first_of_each(mut warns: Vec<Hit>) {
     warns.sort_by { (a: Hit, b: Hit) -> std.Ordering =>
         if a.id != b.id { a.id.cmp(b.id) } else if a.pattern != b.pattern { a.pattern.cmp(b.pattern) } else { hit_order(a, b) }
     }
     warns.dedup_by { (a: Hit, b: Hit) -> bool => a.id == b.id && a.pattern == b.pattern }
 }
+
 // Fewer successful requests say too little about what is normal.
 pub const MIN_GOOD: u64 = 20
+
 // Failed requests often live longer, so 1.5 times as many harmless warnings is normal.
 priv const TIMES: u64 = 2
 // In 1 or 2 failed requests a harmless warning can be there by chance.

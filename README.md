@@ -127,18 +127,16 @@ Skipped warnings, about as common in requests that did not fail:
 runut compares at most 500,000 requests. If there are more, it takes a sample
 by a hash of the ID, so every run gives the same result, and says so.
 
-## IDs that are used twice
+## Short counter IDs
 
 Fastify counts requests in each process: `req-1`, `req-2` and so on. Two
-services, or one service after a restart, use the same IDs again. runut then
-joins lines of different requests, and cannot tell them apart.
+services, or one service after a restart, use the same IDs for different
+requests. So a short counter ID only joins lines with the same file and the same
+`pid`. Longer IDs join lines in all files.
 
-It prints a `WARNING` when a failed request has a short counter ID that is used
-in more than one file, service or process (`pid`). The results are not changed.
-A restart inside one file is only seen if the lines have a `pid`.
-
-Read one service and one run at a time, or log an ID that is unique. In Fastify
-that is the `genReqId` option.
+Without a `pid`, a restart inside one file cannot be seen. Two requests can then
+be mixed into one, and runut prints a `WARNING`. Read one run at a time, or log
+an ID that is unique. In Fastify that is the `genReqId` option.
 
 ## What to know before you trust it
 
@@ -147,7 +145,8 @@ that is the `genReqId` option.
   a second, the wrong service can come first.
 - A harmless warning that is much more common in failed requests (2 times or
   more) can still be picked as the first problem.
-- A request ID that is used again mixes two requests into one. See above.
+- A counter ID that is used again after a restart mixes two requests into one,
+  if the log has no `pid`.
 - A real warning is skipped if many requests recover from it. If it is in more
   than half of the successful requests, it is always skipped. Check the list of
   skipped warnings.
