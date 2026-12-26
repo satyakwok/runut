@@ -8,3 +8,5 @@ Short logs from real loggers, 2026-12-26. Host names and file paths were replace
 - `winston.log`: winston with the timestamp and json formats.
 - `structlog.log`: structlog 26.1.0 with JSONRenderer.
 - `slog.log`, `slog-text.log`: Go slog with its JSON and its text handler.
+- `expected.txt`: what runut prints for `winston.log fastify.log slog-text.log`. The release workflow
+  compares the built files with it.

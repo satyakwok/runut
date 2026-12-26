@@ -1,0 +1,17 @@
+name: Install Blood
+description: Installs the pinned Blood release, with its checksum checked
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BLOOD_VERSION: "0.0.23"
+        # The commit of the v0.0.23 tag of anomalyco/blood, and the SHA-256 of its installer.
+        BLOOD_COMMIT: f3fc22cb0beab5bef698feaf274a7d472deb61af
+        INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
+      run: |
+        clang --version
+        curl -fsSL --retry 5 --retry-delay 3 -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_COMMIT/tools/install/install.sh"
+        echo "$INSTALLER_SHA256  $RUNNER_TEMP/install.sh" | shasum -a 256 -c -
+        sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"

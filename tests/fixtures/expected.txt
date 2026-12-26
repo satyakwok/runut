@@ -1,0 +1,36 @@
+1 failed request, first problem seen in fastify.log:
+  db timeout after <n>ms, retry <n>
+  first 2026-12-26T18:44:24.512Z, last 2026-12-26T18:44:24.512Z
+  example req-2, 4 lines:
+      18:44:24.512  fastify.log  info   incoming request  fastify.log:3
+    > 18:44:24.512  fastify.log  warn   db timeout after 503ms, retry 1  fastify.log:4
+      18:44:24.513  fastify.log  error  no db connection [status 500]  fastify.log:5
+      18:44:24.514  fastify.log  info   request completed [status 500]  fastify.log:6
+
+1 failed request, first problem seen in fastify.log:
+  cache miss
+  first 2026-12-26T18:44:24.515Z, last 2026-12-26T18:44:24.515Z
+  example req-4, 3 lines:
+      18:44:24.515  fastify.log  info   incoming request  fastify.log:9
+    > 18:44:24.515  fastify.log  warn   cache miss  fastify.log:10
+      18:44:24.516  fastify.log  info   request completed [status 503]  fastify.log:11
+
+1 failed request, first problem seen in billing:
+  tax service slow, <n>ms
+  first 2026-12-26T18:44:25.319Z, last 2026-12-26T18:44:25.319Z
+  example b7c1f0a2-0000-4000-8000-000000000003, 3 lines:
+      18:44:25.319  billing  info   invoice started  winston.log:5
+    > 18:44:25.319  billing  warn   tax service slow, 812ms  winston.log:6
+      18:44:25.320  billing  error  invoice failed [status 500]  winston.log:7
+
+1 failed request, first problem seen in slog-text.log:
+  db timeout
+  first 2026-12-26T18:59:02.311Z, last 2026-12-26T18:59:02.311Z
+  example a1, 2 lines:
+    > 18:59:02.311  slog-text.log  WARN   db timeout  slog-text.log:1
+      18:59:02.311  slog-text.log  ERROR  payment "x" failed [status 500]  slog-text.log:2
+
+WARNING: 1 of 4 failed requests have a short counter ID, like 'a1', and no pid in the log. If the service was started again during a log, the same ID can be two requests mixed into one. Use a log of one run, or log an ID that is unique.
+Note: Only 6 successful requests to compare with, 20 are needed. So no warning was skipped, and a first problem that is a warning may be a harmless one.
+Note: More than one ID field is in use: request_id (2 lines), requestId (9 lines), reqId (13 lines). Lines are joined when the values are equal. Use --id NAME to use only one.
+3 files, 24 lines, 0 skipped (not JSON or logfmt), 4 failed requests, 0 failed lines without an ID

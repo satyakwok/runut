@@ -1,0 +1,103 @@
+# A tag v* makes a draft release. Started by hand it is a dry run: the files are only workflow artifacts.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-musl }
+          - { os: macos-15, name: macos-arm64, target: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+      SYSTEM: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Read the version and compare it with the tag
+        run: |
+          version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME, but package.blood has $version"
+            exit 1
+          fi
+          echo "NAME=runut-$version-$SYSTEM" >> "$GITHUB_ENV"
+      - name: Prepare Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang musl-dev
+          # The default needs a newer CPU, AVX2 on x86-64.
+          echo "BLOOD_CPU=generic" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/blood
+      - name: Test
+        run: blood test --release
+      - name: Build and pack
+        run: |
+          mkdir -p "dist/$NAME"
+          blood build --release runut.main --target "$TARGET" -o "dist/$NAME/runut"
+          cp README.md LICENSE "dist/$NAME/"
+          COPYFILE_DISABLE=1 tar -C dist -czf "$NAME.tar.gz" "$NAME"
+          ls -l "$NAME.tar.gz" "dist/$NAME"
+      - name: Run the packed file
+        run: |
+          mkdir "$RUNNER_TEMP/packed"
+          tar -C "$RUNNER_TEMP/packed" -xzf "$NAME.tar.gz"
+          cd tests/fixtures
+          "$RUNNER_TEMP/packed/$NAME/runut" --version
+          "$RUNNER_TEMP/packed/$NAME/runut" winston.log fastify.log slog-text.log | diff expected.txt -
+      - name: Run it on other Linux systems
+        if: runner.os == 'Linux'
+        run: |
+          for image in debian:12 ubuntu:22.04 alpine:3.22; do
+            echo "$image"
+            docker run --rm --network none -v "$RUNNER_TEMP/packed/$NAME:/app:ro" -v "$PWD/tests/fixtures:/logs:ro" -w /logs "$image" /app/runut winston.log fastify.log slog-text.log | diff tests/fixtures/expected.txt -
+            docker run --rm --network none -i -v "$RUNNER_TEMP/packed/$NAME:/app:ro" "$image" /app/runut < tests/fixtures/winston.log | grep '^1 file, 9 lines'
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}.tar.gz
+          if-no-files-found: error
+
+  sums:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - run: sha256sum runut-*.tar.gz | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SHA256SUMS
+          path: SHA256SUMS.txt
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'push'
+    needs: sums
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "runut ${GITHUB_REF_NAME#v}" --notes "" runut-*.tar.gz SHA256SUMS.txt

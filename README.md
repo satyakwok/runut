@@ -32,8 +32,8 @@ $ runut gateway.log orders.log payments.log stock.log
 ```
 
 `>` marks the first problem seen. `[...]` stands for two more groups, of 25 and
-10 requests. The logs are made by the generator in this repo. To run it
-yourself, after the install:
+10 requests. The logs are made by the generator in this repo. To make
+them yourself, build from source and run in the repo:
 
 ```sh
 mkdir logs
@@ -44,6 +44,26 @@ runut gateway.log orders.log payments.log stock.log
 
 ## Install
 
+Files for Linux (`linux-x86_64`, `linux-arm64`) and macOS 15 or newer on Apple
+silicon (`macos-arm64`). The Linux files are static, so they run on any distro.
+Set `name` to the one you need:
+
+```sh
+name=runut-0.1.0-linux-x86_64
+url=https://github.com/satyakwok/runut/releases/download/v0.1.0
+curl -fL -O "$url/$name.tar.gz" -O "$url/SHA256SUMS.txt"
+sha256sum --ignore-missing -c SHA256SUMS.txt
+tar -xzf "$name.tar.gz"
+mkdir -p ~/.local/bin
+cp "$name/runut" ~/.local/bin/
+~/.local/bin/runut --version
+```
+
+On macOS, use `shasum -a 256` in place of `sha256sum`. To type only `runut`,
+`~/.local/bin` has to be in your `PATH`.
+
+### Build from source
+
 You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and Clang 16 or
 newer.
 
@@ -51,10 +71,9 @@ newer.
 git clone https://github.com/satyakwok/runut
 cd runut
 blood build --release runut.main -o ./runut
+mkdir -p ~/.local/bin
 cp runut ~/.local/bin/
 ```
-
-`~/.local/bin` has to be in your `PATH`.
 
 ## Use
 
@@ -149,7 +168,7 @@ another service logged a problem first.
   500,000 requests, then in a sample. The output says when a limit is reached.
 
 192 MiB of generated logs (1.4 million lines, 12 cores, files already in the
-page cache) took 0.58 s and 28 MB of memory.
+page cache) took 0.60 s and 23 MB of memory with the Linux file.
 
 Log files are never changed. Standard input is copied to a private temp file,
 because runut reads everything twice. The file is gone when runut ends.
