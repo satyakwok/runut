@@ -1,7 +1,7 @@
 /* The look of the page. Red means: this is the problem, or this is the thing to press. */
 @font-face{font-family:Anton;src:url(fonts/anton.woff2) format("woff2");font-display:swap}
 @font-face{font-family:"JetBrains Mono";font-weight:400 700;src:url(fonts/jetbrains-mono.woff2) format("woff2");font-display:swap}
-:root{color-scheme:dark;--bg:#0b0a0a;--box:#161313;--text:#f1edea;--soft:#a39b97;--line:#4a4442;--red:#e0213d;--lite:#ff5068;--paper:#ebe6e2;--ink:#151212;--ease:cubic-bezier(.22,.8,.24,1)}
+:root{color-scheme:dark;--bg:#0b0a0a;--box:#161313;--text:#f1edea;--soft:#a39b97;--line:#4a4442;--red:#e0213d;--lite:#ff5068;--paper:#ebe6e2;--ink:#151212;--ease:cubic-bezier(.22,.8,.24,1);--turn:cubic-bezier(.45,.05,.25,1)}
 *{box-sizing:border-box;min-width:0}
 .filters{position:absolute}
 .soft{color:var(--soft)}
@@ -40,16 +40,18 @@ main{position:relative}
 .cmd{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;max-width:470px;min-height:64px;margin-top:30px;padding:0 22px;background:var(--box);text-align:left}
 .cmd span{color:var(--lite)}.cmd:hover{background:#201b1b}.cmd em{font-style:normal;color:var(--soft)}
 .scene{perspective:1500px;height:660px;display:grid;place-items:start center;padding-top:44px}
-.tilt{width:min(590px,100%);transform-style:preserve-3d;transform:translateY(40px) rotateX(20deg) rotateY(-16deg) rotateZ(5deg);transition:transform 1.5s var(--ease)}
-.p{position:relative;transform-style:preserve-3d;transform-origin:50% 0;transition:transform 1.5s var(--ease)}
+.tilt{width:min(590px,100%);transform-style:preserve-3d;transform:translateY(40px) rotateX(20deg) rotateY(-16deg) rotateZ(5deg)}
+.p{position:relative;transform-style:preserve-3d;transform-origin:50% 0}
+.tilt,.p{will-change:transform;transition:transform 1.3s var(--turn)}
+.run .tilt,.run .p{transition-duration:1.8s}
 .p0{transform:rotateX(-46deg)}.p1{transform:rotateX(92deg)}.p2{transform:rotateX(-92deg)}
 .p .p{position:absolute;top:100%;left:0;width:100%}
 .face{--r:28px;position:relative;list-style:none;margin:0;padding:0 34px 0 58px;height:196px;color:var(--ink);font-size:13px;
  background:radial-gradient(circle at 13px 14px,var(--bg) 4.5px,transparent 5px) 0 0/26px 28px repeat-y,radial-gradient(circle at 13px 14px,var(--bg) 4.5px,transparent 5px) 100% 0/26px 28px repeat-y,linear-gradient(var(--paper) 50%,transparent 50%) 0 var(--o,0)/100% 56px,radial-gradient(circle,#cbc3be .8px,transparent 1.1px) 0 0/4px 4px,var(--paper)}
 .face::after{content:"";position:absolute;inset:0;background:radial-gradient(circle,#0b0a0a 1.5px,transparent 1.8px) 0 0/4px 4px;opacity:0;pointer-events:none;transition:opacity 1.5s}
 .p1>.face::after{opacity:.85}.p1>.face{--o:28px}
-.l{height:var(--r);display:grid;grid-template-columns:12.2ch 8.2ch 5.2ch minmax(0,1fr);gap:8px;align-items:center;white-space:nowrap;transition:opacity .9s .5s,transform .9s var(--ease),background .5s,box-shadow .9s}
-.l span{overflow:hidden;text-overflow:ellipsis}.l u{text-decoration:none}.p .g{background:#8b8480}:is(.run,:root:not(.js) .scene) .skip span{text-decoration:line-through;font-weight:400}.skip.hit::before,.info.hit::before{background:#8b8480}.l b{font-weight:400}.l i{font-style:normal}
+.l{height:var(--r);display:grid;grid-template-columns:12.2ch 8.2ch 5.2ch minmax(0,1fr);gap:8px;align-items:center;white-space:nowrap;transition:opacity .9s .5s,transform .7s var(--ease),color .2s}
+.l span{overflow:hidden;text-overflow:ellipsis}.l u{text-decoration:none}.p .g{background:#8b8480}.skip span{text-decoration:line-through transparent}:is(.run,:root:not(.js) .scene) .skip span{text-decoration-color:currentColor;font-weight:400}.skip.hit::before,.info.hit::before{background:#8b8480}.l b{font-weight:400}.l i{font-style:normal}
 .p s{position:absolute;left:41px;width:3px;top:calc(var(--a)*28px);height:calc((var(--b) - var(--a))*28px);background:var(--red);transform:translateZ(1px) scaleY(0);transform-origin:50% 100%;transition:transform .3s}
 :is(.run,:root:not(.js) .scene) .tilt{transform:translateY(16px) rotateX(9deg) rotateY(-13deg) rotateZ(3deg)}
 :is(.run,:root:not(.js) .scene) .p0{transform:rotateX(-7deg)}:is(.run,:root:not(.js) .scene) .p1{transform:rotateX(14deg)}:is(.run,:root:not(.js) .scene) .p2{transform:rotateX(-14deg)}
@@ -60,8 +62,13 @@ main{position:relative}
 .hit{position:relative}
 .hit::before{content:"";position:absolute;left:-22px;top:8px;width:12px;height:12px;border-radius:50%;background:var(--red);transform:scale(0);transition:transform .4s var(--ease)}
 :is(.run,:root:not(.js) .scene) .hit::before{transform:scale(1);transition-delay:1.6s}
-:is(.run,:root:not(.js) .scene) .hit b,:is(.run,:root:not(.js) .scene) .hit span{font-weight:700}
-:is(.run,:root:not(.js) .scene) .first{z-index:1;background:var(--red);color:#fff;transform:translateY(-5px) scale(1.05);box-shadow:0 0 0 5px var(--red),0 26px 18px -6px #0b0a0a90;transition-delay:0s,2.5s,2.5s,2.5s}
+/* The text changes when the thread gets there, not while the paper still turns. */
+:is(.run,:root:not(.js) .scene) .hit b,:is(.run,:root:not(.js) .scene) .hit span{font-weight:700;transition:font-weight 0s 1.6s,text-decoration-color .3s 1.6s}
+/* The red bar only fades in. To animate its colour and shadow would draw them again in every frame. */
+.first{isolation:isolate}
+.first::after{content:"";position:absolute;inset:-5px;z-index:-1;background:var(--red);box-shadow:0 26px 18px -11px #0b0a0a90;opacity:0;transition:opacity .3s}
+:is(.run,:root:not(.js) .scene) .first{z-index:1;color:#fff;transform:translateY(-5px) scale(1.05);transition-delay:0s,2.5s,2.5s}
+:is(.run,:root:not(.js) .scene) .first::after{opacity:1;transition-delay:2.5s}
 @media(max-width:940px){.hero{grid-template-columns:minmax(0,1fr);gap:0;min-height:0;padding-top:48px}.scene{height:620px;padding-top:24px}}
 @media(max-width:560px){.say{font-size:16px}.face{font-size:12px;padding:0 26px 0 50px}.l{grid-template-columns:6.2ch 8.2ch minmax(0,1fr);gap:6px}.l i,.l u{display:none}.p s{left:34px}.hit::before{left:-21px}.tilt{width:min(400px,100%);transform:translateY(40px) rotateX(20deg) rotateY(-10deg) rotateZ(4deg)}:is(.run,:root:not(.js) .scene) .tilt{transform:translateY(16px) rotateX(8deg) rotateY(-7deg) rotateZ(2deg)}}
 .iso{height:430px;display:grid;place-items:center;perspective:1800px}
