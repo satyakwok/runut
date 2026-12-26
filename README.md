@@ -4,7 +4,7 @@
 
 Finds failed requests in JSON or logfmt logs, groups them by the first problem
 seen, and shows one example timeline for each group. You do not give it a
-request ID or a healthy log to compare with.
+request ID or a healthy log to compare with. The logs can also be `.gz` files.
 
 **[runut.satyakwok.dev](https://runut.satyakwok.dev)**: see how it works, or
 try it on your own log. It runs in the page, and your log stays in your browser.
@@ -50,8 +50,8 @@ On arm64, change `x86_64` in the first line to `arm64`. On macOS,
 [build from source](#build-from-source).
 
 ```sh
-name=runut-0.1.0-linux-x86_64
-url=https://github.com/satyakwok/runut/releases/download/v0.1.0
+name=runut-0.2.0-linux-x86_64
+url=https://github.com/satyakwok/runut/releases/download/v0.2.0
 curl -fL -O "$url/$name.tar.gz" -O "$url/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
 tar -xzf "$name.tar.gz"
@@ -82,6 +82,7 @@ Give it the logs of all services that handle the same requests:
 ```sh
 runut gateway.log orders.log payments.log
 runut --json *.log
+runut app.log app.log.1.gz
 cat app.log | runut
 ```
 
@@ -101,6 +102,10 @@ also when it found failures. 2 means wrong use or a file that cannot be read.
 One JSON object or one logfmt entry (`key=value key=value`) per line. Other
 lines are skipped and counted. The logs of Fastify (pino), winston, structlog
 and Go's slog work.
+
+The same logs as gzip files work too, for example from log rotation. runut
+looks at the first bytes, not at the name. When the file name is used as the
+service, `.gz` at the end is left out.
 
 | What | Field names, the first one found is used |
 |---|---|
@@ -185,7 +190,8 @@ page cache) took 0.60 s and 23 MB of memory with the Linux file.
   500,000 requests, then in a sample. The output says when a limit is reached.
 
 Log files are never changed. Standard input is copied to a private temp file,
-because runut reads everything twice. The file is gone when runut ends.
+and gzip files are unpacked into it, because runut reads everything twice. The
+file is gone when runut ends. It needs as much room as the unpacked logs.
 
 ## Development
 

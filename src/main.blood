@@ -1,12 +1,12 @@
 namespace runut
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 pub const HELP: str = "usage: runut [--id NAME] [--all] [--json] [--keep-warnings] [FILE...]
 
 Finds failed requests in JSON or logfmt logs, groups them by the first problem
-seen, and shows one example timeline for each group.
-With no FILE, or when FILE is -, it reads standard input.
+seen, and shows one example timeline for each group. A log can also be a gzip
+file (.gz). With no FILE, or when FILE is -, it reads standard input.
 
 A warning that is about as common in requests that did not fail is not used
 as a first problem. Such warnings are listed after the groups.
@@ -88,7 +88,7 @@ pub fn run(args: [std.bytes.Bytes], limits: Limits) -> u8 needs { std.sys.Fs, st
 }
 
 priv fn analyze(files: Vec<std.path.OsPath>, options: Options, limits: Limits) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random, std.tasks.Tasks } fails { Stop, std.sys.IoError } {
-    let input = open_inputs(files)?
+    let input = open_inputs(files, limits.copy)?
     defer Input.close(move input)
     let st = State.new(limits, options.id_name, options.keep_warnings)?
     scan(input, mut st)?

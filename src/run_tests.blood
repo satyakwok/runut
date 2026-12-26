@@ -124,10 +124,96 @@ test "the copy of stdin goes to a disk when /tmp is in memory" {
         std.sys.write_text("/proc/self/mountinfo", RAM_TMP)?
         // Only /tmp exists, so it has to be used, and runut says how much it stores.
         std.sys.Stdio.Capture.feed_text("{\"level\":\"info\"}\n")
-        assert go([], Limits {})?.out.contains("Piped input was stored in /tmp, which is in memory: 17 bytes.")
+        assert go([], Limits {})?.out.contains("Piped or gzip input was stored in /tmp, which is in memory: 17 bytes.")
         std.sys.Fs.make_dir_all("/var/tmp")?
         std.sys.Stdio.Capture.feed_text("{\"level\":\"info\"}\n")
-        assert !go([], Limits {})?.out.contains("Piped input")
+        assert !go([], Limits {})?.out.contains("input was stored")
+    }
+}
+
+priv fn gz(plain: [u8]) -> Vec<u8> { std.compress.gzip.compress(plain) }
+
+test "gzip files give the same groups as plain ones, and .gz is not part of the service" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        // Here stock.log has no service field, so its file name is the service.
+        let logs = logs_of(loggen.Plan { mixed: true, ..PLAN })
+        for k in 0..4u64 {
+            std.sys.Fs.write("${loggen.SERVICES[k]}.log", logs[k].view_of().to_vec())?
+            std.sys.Fs.write("${loggen.SERVICES[k]}.log.gz", gz(logs[k].view_of()))?
+        }
+        let plain = go(JSON_FOUR, Limits {})?.out
+        let packed = go(["--json", "gateway.log.gz", "orders.log.gz", "payments.log.gz", "stock.log.gz"], Limits {})?.out
+        assert groups_in(packed)? == groups_in(plain)?
+        assert groups_in(packed)?[1].starts_with("25 stock.log ")
+        assert summary(packed, "lines")? == summary(plain, "lines")?
+    }
+}
+
+test "all parts of a gzip file are read" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        let parts = gz(b"{\"level\":\"info\"}\n")
+        parts.append_move(move gz(b"{\"level\":\"error\",\"request_id\":\"a\",\"msg\":\"boom\"}\n"))
+        std.sys.Fs.write("a.log.gz", parts)?
+        let r = go(["--json", "a.log.gz"], Limits {})?
+        assert groups_in(r.out)? == ["1 a.log boom"] && summary(r.out, "lines")? == 2
+    }
+}
+
+test "gzip on stdin, also when the first read gives one byte" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        let packed = gz(b"{\"level\":\"error\",\"request_id\":\"a\",\"msg\":\"boom\"}\n")
+        std.sys.Stdio.Capture.feed(packed.view_of()[0..1])
+        std.sys.Stdio.Capture.feed(packed.view_of()[1..packed.len()])
+        assert groups_in(go(["--json"], Limits {})?.out)? == ["1 stdin boom"]
+    }
+}
+
+test "a gzip file that is cut off stops the run" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        let packed = gz(b"{\"level\":\"error\",\"msg\":\"boom\"}\n")
+        for keep in [2u64, 12, packed.len() - 1] {
+            std.sys.Fs.write("a.gz", packed.view_of()[0..keep].to_vec())?
+            let r = go(["a.gz"], Limits {})?
+            assert r.code == 2 && r.out == "" && r.err == "runut: cannot read a.gz: the gzip data is cut off\n"
+        }
+    }
+}
+
+test "a damaged gzip file stops the run" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        let packed = gz(b"{\"level\":\"error\",\"msg\":\"boom\"}\n")
+        // The checksum is in the last 8 bytes.
+        packed[packed.len() - 8] ^= 1
+        std.sys.Fs.write("a.gz", packed)?
+        let r = go(["a.gz"], Limits {})?
+        assert r.code == 2 && r.out == "" && r.err == "runut: cannot read a.gz: the gzip data is damaged\n"
+    }
+}
+
+test "a gzip file that unpacks to more than the limit stops the run" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.Fs.write("a.gz", gz(b"{\"level\":\"info\"}\n"))?
+        assert go(["a.gz"], Limits { copy: 17 })?.code == 0
+        let r = go(["a.gz"], Limits { copy: 16 })?
+        assert r.code == 2 && r.err == "runut: cannot read a.gz: the unpacked logs are larger than 16 bytes, the limit here\n"
+    }
+}
+
+test "gzip files leave no temp file, also after an error" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.Fs.write("good.gz", gz(b"{\"level\":\"info\"}\n"))?
+        std.sys.Fs.write("bad.gz", b"\x1f\x8b")?
+        assert go(["good.gz"], Limits {})?.code == 0
+        assert std.sys.Fs.list("/tmp")?.len() == 0
+        assert go(["good.gz", "bad.gz"], Limits {})?.code == 2
+        assert std.sys.Fs.list("/tmp")?.len() == 0
     }
 }
 

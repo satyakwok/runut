@@ -3,7 +3,7 @@ namespace site
 priv const URL: str = "https://runut.satyakwok.dev/"
 priv const REPO: str = "https://github.com/satyakwok/runut"
 priv const TITLE: str = "runut: finds where failed requests first went wrong"
-priv const ABOUT: str = "Finds where failed requests first went wrong in your JSON or logfmt logs. Try it in your browser."
+priv const ABOUT: str = "Finds where failed requests first went wrong in your JSON or logfmt logs, also as .gz. Try it in your browser."
 priv const POLICY: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
 
 pub fn page(install: str) -> str fails { Wrong } {
@@ -49,7 +49,7 @@ priv fn hero(install: str, paper: html.Html) -> html.Html {
         <section class="hero">
         <div><h1 class="name"><svg viewBox="0 0 44 80" aria-hidden="true"><path d="M30 78V54C30 40 14 42 14 26" fill="none" stroke="currentColor" stroke-width="9"/><circle cx="14" cy="16" r="14" fill="currentColor"/></svg>runut</h1>
         <p class="say">finds where failed requests <span class="k">FIRST WENT WRONG</span> in your logs. you don't need to know any ID, or have a healthy log to compare with.</p>
-        <p>made for JSON and logfmt logs.</p>
+        <p>made for JSON and logfmt logs, also as .gz.</p>
         <button class="cmd js-only" type="button" data-on="click:go"><code>$$ runut <span>*.log</span></code><em>run</em></button>
         <div class="install"><p>install ${web.VERSION} on Linux <button id="copy" class="js-only" type="button" data-on="click:copy" aria-live="polite">copy</button></p>
         <pre id="install" tabindex="0">$install</pre></div>
@@ -91,7 +91,7 @@ priv fn try_it() -> html.Html {
     html"""
         <section class="ex"><div><h2>Try it here</h2><p>the same program, running in this page. your log stays in your browser.</p></div>
         <div><p class="no-js">this part needs JavaScript and WebAssembly.</p>
-        <div class="js-only"><label class="drop"><input id="files" type="file" multiple><span>drop logs here, or <u>pick files</u></span><small>JSON or logfmt, up to ${web.LIMIT_MB} MB in total</small></label>
+        <div class="js-only"><label class="drop"><input id="files" type="file" multiple><span>drop logs here, or <u>pick files</u></span><small>JSON or logfmt, also as .gz, up to ${web.LIMIT_MB} MB in total</small></label>
         <button class="cmd" type="button" data-on="click:sample"><code>$$ runut <span>*.log</span></code><em>use a sample</em></button>
         <p id="status" class="soft" role="status"></p>
         <pre id="result" class="off" tabindex="0" aria-label="Output of runut"></pre></div></div>

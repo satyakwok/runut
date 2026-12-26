@@ -231,7 +231,7 @@ priv fn notes_of(input: Input, st: State, grouped: Grouped, fields: Vec<str>) ->
     if input.repeated > 0 { notes.push("${plural(input.repeated, "file")} given more than once, read once.") }
     if input.copy_len > 0 && input.copy_place != Place.Disk {
         let kind = if input.copy_place == Place.Ram { "which is in memory" } else { "and runut cannot tell if that is a disk" }
-        notes.push("Piped input was stored in ${clean(input.copy_dir, 200)}, ${kind}: ${commas(input.copy_len)} bytes. It is deleted now.")
+        notes.push("Piped or gzip input was stored in ${clean(input.copy_dir, 200)}, ${kind}: ${commas(input.copy_len)} bytes. It is deleted now.")
     }
     if st.ids_lost > 0 { notes.push("INCOMPLETE: the limit of ${commas(st.limits.ids)} failed requests was reached. ${commas(st.ids_lost)} more failed lines were not used, so there are more failed requests than shown.") }
     if st.hits_lost > 0 { notes.push("INCOMPLETE: the limit of ${commas(st.limits.hits)} kept lines was reached. The counts are right, but ${commas(st.hits_lost)} lines are missing from the timelines.") }
