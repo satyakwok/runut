@@ -328,3 +328,11 @@ test "an order that depends on clocks is said once per group" {
         }
     }
 }
+
+test "--version prints the version of the package" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let r = go(["--version"], Limits {})?
+        assert r.code == 0 && r.out == "runut ${VERSION}\n"
+        assert std.sys.Fs.read_text("package.blood")?.contains("version: \"${VERSION}\"")
+    }
+}

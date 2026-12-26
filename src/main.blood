@@ -1,5 +1,7 @@
 namespace runut
 
+pub const VERSION: str = "0.1.0"
+
 pub const HELP: str = "usage: runut [--id NAME] [--all] [--json] [--keep-warnings] [FILE...]
 
 Finds failed requests in JSON or logfmt logs, groups them by the first problem
@@ -14,12 +16,14 @@ as a first problem. Such warnings are listed after the groups.
   --json           print the same data as JSON
   --keep-warnings  use every warning, also the common ones
   -h, --help       show this help
+  -V, --version    show the version
 
 Exit code: 0 when it ran, 2 on wrong use or a file that cannot be read.
 "
 
 pub enum Ask {
     Help,
+    Version,
     Run { options: Options, paths: Vec<std.path.OsPath> },
 }
 
@@ -35,6 +39,7 @@ pub fn read_args(args: [std.bytes.Bytes]) -> Ask fails { Stop } {
             continue
         }
         if std.bytes.eq(raw, "-h") || std.bytes.eq(raw, "--help") { return .Help }
+        else if std.bytes.eq(raw, "-V") || std.bytes.eq(raw, "--version") { return .Version }
         else if std.bytes.eq(raw, "--all") { options.all = true }
         else if std.bytes.eq(raw, "--keep-warnings") { options.keep_warnings = true }
         else if std.bytes.eq(raw, "--json") { options.json = true }
@@ -57,6 +62,7 @@ pub fn run(args: [std.bytes.Bytes], limits: Limits) -> u8 needs { std.sys.Fs, st
     try {
         match read_args(args)? {
             .Help => std.sys.Stdio.write_out(HELP)?,
+            .Version => std.sys.Stdio.write_out("runut ${VERSION}\n")?,
             .Run { options, paths } => {
                 let files = move paths
                 if files.len() == 0 {
