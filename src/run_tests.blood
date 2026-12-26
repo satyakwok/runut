@@ -222,7 +222,41 @@ test "empty file" {
         std.sys.write_text("a.log", "")?
         let r = go(["a.log"], Limits {})?
         assert r.code == 0
-        assert r.out == "No failed requests found.\n\n1 file, 0 lines, 0 skipped (not JSON or logfmt), 0 failed requests, 0 failed lines without an ID\n"
+        assert r.out == "Cannot tell if requests failed: the log is empty.\n\n1 file, 0 lines, 0 skipped (not JSON or logfmt), 0 failed requests, 0 failed lines without an ID\n"
+    }
+}
+
+test "no failed requests only when every file could be read" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let good = "{\"level\":\"info\",\"request_id\":\"a\"}\n"
+        let unread = "Cannot tell if requests failed: runut could not read"
+        let unknown = "Cannot tell if requests failed: no line in a.log has a level or status that runut knows.\n\n"
+        for (text, first) in [
+            ("ERROR charge failed\n", "${unread} 1 of 1 line in a.log.\n\n"),
+            // Half is still fine, more than half is not. Empty lines do not count.
+            ("${good}text\n\n\n\n", "No failed requests found.\n\n"),
+            ("${good}text\nmore text\n", "${unread} 2 of 3 lines in a.log.\n\n"),
+            ("{\"request_id\":\"a\",\"msg\":\"x\"}\n", unknown.clone()),
+            ("{\"level\":\"loud\"}\n", unknown),
+            ("{\"status\":200}\n", "No failed requests found.\n\n"),
+            ("\n \r\n", "Cannot tell if requests failed: the log is empty.\n\n"),
+        ] {
+            std.sys.write_text("a.log", text)?
+            let r = go(["a.log"], Limits {})?
+            assert r.code == 0 && r.out.starts_with(first)
+            let json = go(["--json", "a.log"], Limits {})?.out
+            assert json.contains("\"cannot_tell\":\"") == first.starts_with("Cannot tell")
+        }
+        // A long good file does not hide a short one that could not be read, and an empty one is no problem.
+        std.sys.write_text("a.log", "${good}${good}${good}${good}")?
+        std.sys.write_text("b.log", "ERROR charge failed\n")?
+        std.sys.write_text("c.log", "")?
+        assert go(["a.log", "b.log", "c.log"], Limits {})?.out.starts_with("${unread} 1 of 1 line in b.log.\n")
+        assert go(["a.log", "c.log"], Limits {})?.out.starts_with("No failed requests found.\n")
+        // With a failure there is something to show.
+        std.sys.write_text("a.log", "text\ntext\n{\"level\":\"error\",\"request_id\":\"a\",\"msg\":\"boom\"}\n")?
+        assert go(["a.log"], Limits {})?.out.starts_with("1 failed request, first problem seen in a.log:\n")
+        assert !go(["--json", "a.log"], Limits {})?.out.contains("cannot_tell")
     }
 }
 

@@ -33,6 +33,10 @@ pub struct Hit {
 pub struct Totals {
     pub lines: u64 = 0,
     pub skipped: u64 = 0,
+    // Skipped lines with no text in them.
+    pub blank: u64 = 0,
+    // Lines with a level or status that runut knows.
+    pub known: u64 = 0,
     pub too_long: u64 = 0,
     pub no_id: u64 = 0,
     pub long_id: u64 = 0,
@@ -49,6 +53,8 @@ pub struct State {
     pub id_name: str,
     pub key: std.crypto.SipKey,
     pub totals: Totals,
+    // Why a file can have failures that runut did not see.
+    pub doubt: Option<str>,
     pub ids: std.SecureMap<Vec<u8>, ()>,
     pub id_bytes: u64,
     pub ids_lost: u64,
@@ -68,7 +74,7 @@ pub fn State.new(limits: Limits, id_name: str, keep_warnings: bool) -> State nee
     let key = std.crypto.SipKey.random() ?? fail Stop { msg: "cannot get random bytes from the system" }
     State {
         key, no_id: Grouped.new(key), judge: Judge.new(key, !keep_warnings), first_any: [],
-        limits: limits.clone(), id_name: id_name.clone(), totals: Totals {}, ids: std.SecureMap.with_key(key), id_bytes: 0, ids_lost: 0,
+        limits: limits.clone(), id_name: id_name.clone(), totals: Totals {}, doubt: .None, ids: std.SecureMap.with_key(key), id_bytes: 0, ids_lost: 0,
         hits: [], hits_lost: 0, first: [], counts: [], changed: false,
     }
 }
@@ -148,8 +154,10 @@ priv fn find_failed(data: [u8], id_name: str, fallback: str, key: std.crypto.Sip
         t.lines += 1
         let .Some(line) = read_line(data[start..end], id_name) else {
             t.skipped += 1
+            if std.bytes.trim_ascii(data[start..end]).len == 0 { t.blank += 1 }
             continue
         }
+        if line.known() { t.known += 1 }
         match line.when {
             .Missing => t.no_time += 1,
             .Unreadable => t.bad_time += 1,
@@ -249,6 +257,8 @@ priv fn stripes_of(data: [u8], width: u64) -> Vec<Stripe> {
 priv fn add_totals(mut t: Totals, more: Totals) {
     t.lines += more.lines
     t.skipped += more.skipped
+    t.blank += more.blank
+    t.known += more.known
     t.no_id += more.no_id
     t.long_id += more.long_id
     t.with_id += more.with_id
@@ -323,6 +333,16 @@ priv fn second_block(data: [u8], file: u64, fallback: str, at: u64, line: u64, m
     lines
 }
 
+// Each file is checked by itself, so a good one does not hide one that runut could not read.
+priv fn doubt_of(before: Totals, now: Totals, name: str) -> Option<str> {
+    let blank = now.blank - before.blank
+    let lines = now.lines - before.lines - blank
+    let skipped = now.skipped - before.skipped - blank
+    if skipped * 2 > lines { return .Some("runut could not read ${commas(skipped)} of ${plural(lines, "line")} in ${name}") }
+    if lines > 0 && now.known == before.known { return .Some("no line in ${name} has a level or status that runut knows") }
+    .None
+}
+
 priv fn walk(input: Input, second: bool, mut st: State) needs { std.sys.Fs, std.tasks.Tasks } fails { Stop } {
     let buf = std.bytes.Bytes.new()
     for k in 0..input.sources.len() {
@@ -332,6 +352,7 @@ priv fn walk(input: Input, second: bool, mut st: State) needs { std.sys.Fs, std.
         let fallback = input.sources[k].service.clone()
         let at: u64 = 0
         let line: u64 = 0
+        let before = st.totals.clone()
         while at < len {
             let want = std.num.min(st.limits.block, len - at)
             let got = read_source(input, k, fd, at, want, mut buf)?
@@ -365,6 +386,7 @@ priv fn walk(input: Input, second: bool, mut st: State) needs { std.sys.Fs, std.
             if got < want { break }
             at += end
         }
+        if !second && st.doubt.is_none() { st.doubt = doubt_of(before, st.totals, input.sources[k].shown) }
     }
 }
 
