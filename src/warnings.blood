@@ -11,10 +11,15 @@ pub const NO_PATTERN: u32 = 4_294_967_295
 pub struct Skipped {
     pub service: str,
     pub message: str,
+    pub pattern: u32,
     pub in_failed: u64,
     pub in_good: u64,
     pub before: u64,
 }
+
+// A skipped warning that came before the first problem of a request.
+@derive(Copy)
+pub struct Early { pub id: u32, pub pattern: u32 }
 
 @derive(Copy, Eq)
 pub enum Verdict { Off, TooFew, TooMany, Done }
@@ -31,13 +36,14 @@ pub struct Judge {
     pub pairs: Vec<Pair>,
     pub warns: Vec<Hit>,
     pub skipped: Vec<Skipped>,
+    pub early: Vec<Early>,
     pub verdict: Verdict,
 }
 
 pub fn Judge.new(key: std.crypto.SipKey, on: bool) -> Judge {
     Judge {
         on, level: 0, seen: [], failed: [], good: [], patterns: [],
-        places: std.SecureMap.with_key(key), patterns_lost: 0, pairs: [], warns: [], skipped: [],
+        places: std.SecureMap.with_key(key), patterns_lost: 0, pairs: [], warns: [], skipped: [], early: [],
         verdict: .Off,
     }
 }
@@ -173,13 +179,16 @@ pub fn choose_first(mut st: State) {
     }
     for w in st.judge.warns {
         if w.pattern == NO_PATTERN || !skip[w.pattern.to_u64()] { continue }
-        if hit_order(w, st.first[w.id.to_u64()]) == .Less { before[w.pattern.to_u64()] += 1 }
+        if hit_order(w, st.first[w.id.to_u64()]) == .Less {
+            before[w.pattern.to_u64()] += 1
+            st.judge.early.push(Early { id: w.id, pattern: w.pattern })
+        }
     }
     for k in 0..n {
         if before[k] == 0 { continue }
         let p = st.judge.patterns[k]
         st.judge.skipped.push(Skipped {
-            service: p.service.clone(), message: p.message.clone(),
+            service: p.service.clone(), message: p.message.clone(), pattern: k.to_u32(),
             in_failed: in_failed[k], in_good: in_good[k], before: before[k],
         })
     }

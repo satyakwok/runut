@@ -68,6 +68,7 @@ test "both kinds in one request: the harmless one is skipped, the real one is us
         assert r.out.contains("\"before_first_problem\":75")
         // The skipped line is still in the timeline.
         let text = go(FOUR, Limits {})?.out
+        assert text.contains("ms\n  first 2026") && text.contains("Z\n  skipped before it in 40 requests: gateway: token expires soon\n    in 100% of failed requests (75 of 75), 100% of")
         assert text.contains("      10:00:05.002  gateway   warn   token expires soon")
         assert text.contains("    > 10:00:05.318  payments  warn   db pool empty")
     }

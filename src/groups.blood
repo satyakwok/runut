@@ -18,7 +18,12 @@ pub struct Group {
     pub from_ns: i64,
     pub to_ns: i64,
     pub example: Hit,
+    // Skipped warnings that came before the first problem, the most common one first.
+    pub early: Vec<EarlyCount>,
 }
+
+@derive(Copy)
+pub struct EarlyCount { pub pattern: u32, pub requests: u64 }
 
 pub struct Grouped {
     pub groups: Vec<Group>,
@@ -75,22 +80,24 @@ pub fn line_label(line: Line, fallback: str) -> Label {
 
 pub fn Grouped.new(key: std.crypto.SipKey) -> Grouped { Grouped { groups: [], lost: 0, slots: std.SecureMap.with_key(key) } }
 
-pub fn Grouped.add(mut out: Grouped, move key: str, move g: Group, max: u64) {
+pub fn Grouped.add(mut out: Grouped, move key: str, move g: Group, max: u64) -> Option<u64> {
     if out.slots.get_cloned_str(key) is .Some(k) {
         join_group(mut out.groups[k], g)
-        return
+        return .Some(k)
     }
     if out.groups.len() >= max {
         out.lost += g.count
-        return
+        return .None
     }
-    out.slots.insert(move key, out.groups.len())
+    let k = out.groups.len()
+    out.slots.insert(move key, k)
     out.groups.push(move g)
+    .Some(k)
 }
 
-pub fn Grouped.add_hit(mut out: Grouped, move label: Label, hit: Hit, max: u64) {
+pub fn Grouped.add_hit(mut out: Grouped, move label: Label, hit: Hit, max: u64) -> Option<u64> {
     let Label { service, message, key } = move label
-    let g = Group { service, message, count: 1, untimed: if hit.timed { 0 } else { 1 }, from_ns: hit.ns, to_ns: hit.ns, example: hit }
+    let g = Group { service, message, count: 1, untimed: if hit.timed { 0 } else { 1 }, from_ns: hit.ns, to_ns: hit.ns, example: hit, early: [] }
     out.add(move key, move g, max)
 }
 
@@ -102,6 +109,7 @@ pub fn Grouped.sort(mut out: Grouped) {
 
 pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs, std.tasks.Tasks } fails { Stop } {
     let out = Grouped.new(st.key)
+    let group_of: Vec<Option<u64>> = Vec.filled(st.first.len(), .None)
     // In file order, so each file is opened once and read forward.
     let order: Vec<Hit> = [h for h in st.first if h.problem]
     if order.len() < st.first.len() { st.changed = true }
@@ -131,7 +139,7 @@ pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs
             let k: u64 = 0
             for found in move labels {
                 match move found {
-                    .Some(label) => out.add_hit(move label, cuts[k].hit, st.limits.groups),
+                    .Some(label) => group_of[cuts[k].hit.id.to_u64()] = out.add_hit(move label, cuts[k].hit, st.limits.groups),
                     .None => {
                         st.changed = true
                         out.lost += 1
@@ -141,8 +149,22 @@ pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs
             }
         }
     }
+    count_early(mut out, st.judge.early, group_of)
     out.sort()
     move out
+}
+
+priv fn count_early(mut out: Grouped, early: Vec<Early>, group_of: Vec<Option<u64>>) {
+    let seen: Vec<(u64, u32)> = []
+    for e in early { if group_of[e.id.to_u64()] is .Some(g) { seen.push((g, e.pattern)) } }
+    seen.sort()
+    for i in 0..seen.len() {
+        let (g, pattern) = seen[i]
+        if i == 0 || seen[i - 1] != seen[i] { out.groups[g].early.push(EarlyCount { pattern, requests: 0 }) }
+        let last = out.groups[g].early.len() - 1
+        out.groups[g].early[last].requests += 1
+    }
+    for g in mut out.groups { g.early.sort_by { (a: EarlyCount, b: EarlyCount) -> std.Ordering => b.requests.cmp(a.requests) } }
 }
 
 // <hex> says more than <n> when both were seen.

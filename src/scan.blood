@@ -161,7 +161,7 @@ priv fn find_failed(data: [u8], id_name: str, fallback: str, key: std.crypto.Sip
         let .Some(raw) = line.id else {
             if line.failed() {
                 t.no_id += 1
-                no_id.add_hit(line_label(line, fallback), hit_of(line, start, end, t.lines), max)
+                let _ = no_id.add_hit(line_label(line, fallback), hit_of(line, start, end, t.lines), max)
             }
             continue
         }
@@ -275,7 +275,7 @@ priv fn first_block(data: [u8], file: u64, fallback: str, at: u64, line: u64, mu
             let hit = g.example
             let group = move g
             group.example = Hit { at: at + parts[k].from + hit.at, line: line + lines + hit.line, file: file.to_u32(), ..hit }
-            st.no_id.add(shape_key(group.service, group.message), move group, max)
+            let _ = st.no_id.add(shape_key(group.service, group.message), move group, max)
         }
         lines += totals.lines
         k += 1

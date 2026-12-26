@@ -318,3 +318,13 @@ test "a file given twice is read once" {
         assert r.out.contains("1 file given more than once, read once.")
     }
 }
+
+test "an order that depends on clocks is said once per group" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        for (ms, service, unsure) in [(99u64, "b", true), (100, "b", false), (5, "a", false)] {
+            std.sys.write_text("a.log", "{\"ts\":1767607200000,\"level\":\"error\",\"request_id\":\"r\",\"service\":\"a\",\"msg\":\"x\"}\n{\"ts\":${1767607200000 + ms},\"request_id\":\"r\",\"service\":\"${service}\",\"msg\":\"y\"}\n")?
+            assert go(["a.log"], Limits {})?.out.contains("  b logged the next line less than 100 ms later, so the order depends on their clocks\n") == unsure
+            assert go(["--json", "a.log"], Limits {})?.out.contains("\"order_depends_on_clocks\":${unsure}")
+        }
+    }
+}

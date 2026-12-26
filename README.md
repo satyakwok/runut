@@ -127,6 +127,9 @@ Skipped warnings, about as common in requests that did not fail:
   Use --keep-warnings to use them.
 ```
 
+A group also names the skipped warnings that came before its first problem, so
+you can disagree.
+
 runut compares at most 500,000 requests. If there are more, it takes a sample
 by a hash of the ID, so every run gives the same result, and says so.
 
@@ -151,7 +154,8 @@ an ID that is unique. In Fastify that is the `genReqId` option.
 
 - "First problem seen" is not the cause. The cause may not be in the logs.
 - The order between services depends on their clocks. If one clock is off by
-  a second, the wrong service can come first.
+  a second, the wrong service can come first. A group says so if, in its
+  example, another service logs the next line less than 100 ms later.
 - A harmless warning that is much more common in failed requests (2 times or
   more) can still be picked as the first problem.
 - A counter ID that is used again after a restart mixes two requests into one,
