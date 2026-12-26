@@ -1,5 +1,7 @@
 # runut
 
+[![A folded log opens. A red line runs from the last error back to the first problem, a warning in payments: db pool empty, waited 480ms.](docs/runut.gif)](https://runut.satyakwok.dev)
+
 Finds failed requests in JSON or logfmt logs, groups them by the first problem
 seen, and shows one example timeline for each group. You do not give it a
 request ID or a healthy log to compare with.
