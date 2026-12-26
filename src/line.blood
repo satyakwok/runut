@@ -259,6 +259,7 @@ priv fn read_logfmt(line_text: [u8], id_name: str) -> Option<Line> {
     if at < src.len || pairs < 2 { .None } else { .Some(line) }
 }
 
+pub fn Line.known(l: Line) -> bool { (l.level != Level.Missing && l.level != Level.Unknown) || l.status > 0 }
 pub fn Line.failed(l: Line) -> bool { l.level == Level.Error || l.level == Level.Fatal || l.status >= 500 }
 pub fn Line.problem(l: Line) -> bool { l.level == Level.Warn || Line.failed(l) }
 

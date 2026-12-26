@@ -97,6 +97,12 @@ cat app.log | runut
 With no file, or with `-`, it reads standard input. Exit code 0 means it ran,
 also when it found failures. 2 means wrong use or a file that cannot be read.
 
+"No failed requests found" means runut understood every file. If it could not
+read more than half of the lines in one of them, or no line there has a level
+or status it knows, it prints "Cannot tell if requests failed" and why. Empty
+lines and empty files do not count. With `--json` the reason is in
+`cannot_tell`.
+
 ## What it reads
 
 One JSON object or one logfmt entry (`key=value key=value`) per line. Other

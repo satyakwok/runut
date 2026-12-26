@@ -10,7 +10,7 @@ pub struct Options {
 priv const GROUPS_SHOWN: u64 = 10
 priv fn shown_of(n: u64, all: bool) -> u64 { if all { n } else { std.num.min(n, GROUPS_SHOWN) } }
 
-priv fn plural(n: u64, one: str) -> str { if n == 1 { "1 ${one}" } else { "${commas(n)} ${one}s" } }
+pub fn plural(n: u64, one: str) -> str { if n == 1 { "1 ${one}" } else { "${commas(n)} ${one}s" } }
 
 pub fn commas(n: u64) -> str {
     let digits = "$n"
@@ -313,10 +313,13 @@ pub fn print_report(input: Input, mut st: State, grouped: Grouped, fields: Vec<s
     let requests = st.ids.len()
     let notes = notes_of(input, st, grouped, fields)
     let incomplete = st.ids_lost > 0 || st.hits_lost > 0 || grouped.lost > 0 || st.no_id.lost > 0 || st.changed || st.judge.patterns_lost > 0
+    let none_found = all == 0 && (t.with_id > 0 || rows.len() == 0)
+    let doubt: Option<str> = if !none_found { .None } else if t.lines == t.blank { .Some("the log is empty") } else { st.doubt.clone() }
     if options.json {
         out.push_str("],")
         let w = std.json.Writer.new()
         w.object() { mut w =>
+            if doubt is .Some(why) { w.field_str("cannot_tell", why) }
             w.field_u64("groups_total", all)
             w.field_u64("groups_shown", shown)
             json_failures(mut w, st.no_id, rows)
@@ -339,7 +342,8 @@ pub fn print_report(input: Input, mut st: State, grouped: Grouped, fields: Vec<s
         put(mut out)?
         return
     }
-    if all == 0 && (t.with_id > 0 || rows.len() == 0) { out.push_str("No failed requests found.\n\n") }
+    if doubt is .Some(why) { out.push_str("Cannot tell if requests failed: ${why}.\n\n") }
+    else if none_found { out.push_str("No failed requests found.\n\n") }
     if shown < all { out.push_str("${plural(all - shown, "more group")} not shown, use --all.\n\n") }
     text_failures(mut out, st.no_id, rows, t.with_id == 0)
     text_skipped(mut out, st.judge, requests, options.all)
