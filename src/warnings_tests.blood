@@ -1,0 +1,177 @@
+namespace runut
+
+priv const THREE: [str; 3] = [
+    "40 payments db pool empty, waited <n>ms",
+    "25 stock lock timeout on sku <hex> after <n>ms",
+    "10 orders price for cart <id> is <n>s old",
+]
+
+/// The skipped warnings in a --json result as "service message", in order.
+priv fn skipped_in(json: str) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let c = std.json.Cursor.new(json).field("warnings")?.field("skipped")?
+    while c.next_elem()? is .Some(s) { out.push("${s.field("service")?.as_str()?} ${s.field("message")?.as_str()?}") }
+    out
+}
+
+priv fn judged(json: str, name: str) -> u64 fails { std.json.Bad } {
+    std.json.Cursor.new(json).field("warnings")?.field(name)?.as_u64()?
+}
+
+test "a warning is common or it is not" {
+    // The share is the same, or close to it.
+    assert is_common(19, 75, 731, 2925)
+    assert is_common(75, 75, 2632, 2925)
+    assert is_common(27, 75, 731, 2925)
+    // A real problem that 5% of the successful requests get over.
+    assert !is_common(40, 75, 146, 2925)
+    assert !is_common(10, 75, 100, 2925)
+    // Never seen in a successful request.
+    assert !is_common(1, 75, 0, 2925)
+    // 1 of 5 against 5% can be chance, 4 of 5 cannot.
+    assert is_common(1, 5, 5, 100)
+    assert !is_common(4, 5, 5, 100)
+    // One failed request says little about a warning that is in every fourth request.
+    assert is_common(1, 1, 731, 2925)
+    // In every request that failed, but also in more than half of the others.
+    assert is_common(75, 75, 1500, 2925)
+}
+
+test "a harmless warning in a quarter of all requests moves no request" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { seed: seed + 7, noise: 25, ..PLAN })?
+        let r = go(JSON_FOUR, Limits {})?
+        assert groups_in(r.out)? == THREE
+        assert skipped_in(r.out)? == ["gateway token expires soon"]
+        assert judged(r.out, "failed_requests")? == 75
+        assert judged(r.out, "successful_requests")? == 2925
+        let text = go(FOUR, Limits {})?.out
+        assert text.contains("  gateway: token expires soon\n") && text.contains(" of 75), ") && text.contains(" of 2,925)\n")
+        // Without the comparison the same logs give a wrong group.
+        let kept = go(["--keep-warnings", "--json", "gateway.log", "orders.log", "payments.log", "stock.log"], Limits {})?.out
+        assert groups_in(kept)?.len() == 4 && skipped_in(kept)?.len() == 0
+    }
+}
+
+test "a harmless warning in 90% of all requests" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { seed: seed + 7, noise: 90, ..PLAN })?
+        let r = go(JSON_FOUR, Limits {})?
+        assert groups_in(r.out)? == THREE
+        assert skipped_in(r.out)? == ["gateway token expires soon"]
+    }
+}
+
+test "a real warning stays when 5% of the successful requests have it too" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { seed: seed + 7, recover: 5, ..PLAN })?
+        let r = go(JSON_FOUR, Limits {})?
+        assert groups_in(r.out)? == THREE
+        assert skipped_in(r.out)?.len() == 0
+    }
+}
+
+test "both kinds in one request: the harmless one is skipped, the real one is used" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        // Every request has the harmless warning, so every pool failure has both.
+        put_logs(loggen.Plan { noise: 100, recover: 5, ..PLAN })?
+        let r = go(JSON_FOUR, Limits {})?
+        assert groups_in(r.out)? == THREE
+        assert skipped_in(r.out)? == ["gateway token expires soon"]
+        assert r.out.contains("\"in_failed\":75,\"failed_share\":1")
+        assert r.out.contains("\"before_first_problem\":75")
+        // The skipped line is still in the timeline.
+        let text = go(FOUR, Limits {})?.out
+        assert text.contains("      10:00:05.002  gateway   warn   token expires soon")
+        assert text.contains("    > 10:00:05.318  payments  warn   db pool empty")
+    }
+}
+
+test "only skipped warnings before the first error: the error is the first problem" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let text = std.bytes.Bytes.new()
+        for i in 0..40u64 {
+            text.push_str("{\"ts\":${1767607200 + i},\"level\":\"warn\",\"request_id\":\"${i}\",\"msg\":\"old client\"}\n")
+            if i < 4 { text.push_str("{\"ts\":${1767607200 + i},\"level\":\"error\",\"request_id\":\"${i}\",\"msg\":\"boom\"}\n") }
+        }
+        put_file("a.log", text.to_str()?)?
+        assert groups_in(go(["--json", "a.log"], Limits {})?.out)? == ["4 a.log boom"]
+    }
+}
+
+test "a warning with status 500 is never skipped" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let text = std.bytes.Bytes.new()
+        for i in 0..40u64 {
+            let status: u64 = if i < 4 { 500 } else { 200 }
+            text.push_str("{\"ts\":${1767607200 + i},\"level\":\"warn\",\"request_id\":\"${i}\",\"msg\":\"slow answer\",\"status\":${status}}\n")
+        }
+        put_file("a.log", text.to_str()?)?
+        let r = go(["--json", "a.log"], Limits {})?
+        assert groups_in(r.out)? == ["4 a.log slow answer"]
+        assert skipped_in(r.out)?.len() == 0
+    }
+}
+
+test "too few successful requests: nothing is skipped and runut says so" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        for good in [0u64, MIN_GOOD - 1, MIN_GOOD] {
+            let text = std.bytes.Bytes.new()
+            for i in 0..5 + good {
+                text.push_str("{\"ts\":${1767607200 + i},\"level\":\"warn\",\"request_id\":\"${i}\",\"msg\":\"old client\"}\n")
+                if i < 5 { text.push_str("{\"ts\":${1767607201 + i},\"level\":\"error\",\"request_id\":\"${i}\",\"msg\":\"boom\"}\n") }
+            }
+            put_file("a.log", text.to_str()?)?
+            let r = go(["--json", "a.log"], Limits {})?
+            let enough = good == MIN_GOOD
+            assert groups_in(r.out)? == [if enough { "5 a.log boom" } else { "5 a.log old client" }]
+            assert r.out.contains("successful requests to compare with, 20 are needed") != enough
+        }
+    }
+}
+
+test "a sample gives the same result on every run and says it is one" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { noise: 25, recover: 5, ..PLAN })?
+        let r = go(JSON_FOUR, Limits { seen: 1000 })?
+        assert groups_in(r.out)? == THREE
+        let step = judged(r.out, "successful_sampled_1_in")?
+        let kept = judged(r.out, "successful_requests")?
+        // 3,000 requests, at most 1,000 kept: 1 in 4 is about 730.
+        assert step == 4 && kept > 600 && kept < 860
+        // The failed requests are all counted, never sampled.
+        assert judged(r.out, "failed_requests")? == 75
+        for block in [4000u64, 65_536] { assert go(JSON_FOUR, Limits { seen: 1000, block })?.out == r.out }
+        assert go(FOUR, Limits { seen: 1000 })?.out.contains("are a sample, 1 in 4, picked by a hash of the ID.")
+        // The list of warnings in successful requests has a limit too.
+        let few = go(JSON_FOUR, Limits { pairs: 200 })?
+        assert groups_in(few.out)? == THREE
+        assert judged(few.out, "successful_sampled_1_in")? > 1
+    }
+}
+
+test "past the memory limits nothing is skipped and runut says so" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { noise: 90, ..PLAN })?
+        let r = go(JSON_FOUR, Limits { warns: 20 })?
+        assert r.out.contains("Too many different warnings in failed requests")
+        assert skipped_in(r.out)?.len() == 0
+        assert summary(r.out, "failed_requests")? == 75
+        let p = go(JSON_FOUR, Limits { groups: 1 })?
+        assert p.out.contains("INCOMPLETE: more than 1 different warnings.")
+    }
+}
+
+test "healthy logs with warnings stay quiet" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        put_logs(loggen.Plan { pool: 0, lock: 0, cache: 0, noise: 25, ..PLAN })?
+        assert !go(FOUR, Limits {})?.out.contains("Skipped warnings")
+    }
+}
+
+test "shares as text" {
+    assert percent(7, 75) == "9.3%"
+    assert percent(75, 75) == "100%"
+    assert percent(1, 100_000) == "less than 0.1%"
+    assert percent(0, 5) == "0%"
+}

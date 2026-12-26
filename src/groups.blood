@@ -52,7 +52,7 @@ priv fn read_row(input: Input, id_name: str, hit: Hit, fd: Option<std.os.Fd>, mu
     .Some(Row {
         hit,
         service: clean(text_of(line.service, input.sources[hit.file.to_u64()].service), TEXT_MAX),
-        level: clean(std.text.from_utf8_lossy(line.level_text), 12),
+        level: line.level_shown(),
         status: line.status,
         message: text_of(line.message, NO_MESSAGE),
         file: input.sources[hit.file.to_u64()].shown.clone(),
@@ -66,14 +66,18 @@ priv const BATCH_BYTES: u64 = 4_194_304
 priv struct Cut { hit: Hit, from: u64, to: u64 }
 
 /// What decides the group of a request, from the line of its first problem.
-priv struct Label { service: str, message: str, key: str }
+pub struct Label { pub service: str, pub message: str, pub key: str }
 
-priv fn label_of(data: [u8], id_name: str, fallback: str) -> Option<Label> {
-    let .Some(line) = read_line(data, id_name) else { return .None }
+pub fn line_label(line: Line, fallback: str) -> Label {
     let service = clean(text_of(line.service, fallback), TEXT_MAX)
     let message = clean(shape(text_of(line.message, NO_MESSAGE)), TEXT_MAX)
     let key = shape_key(service, message)
-    .Some(Label { service, message, key })
+    Label { service, message, key }
+}
+
+priv fn label_of(data: [u8], id_name: str, fallback: str) -> Option<Label> {
+    let .Some(line) = read_line(data, id_name) else { return .None }
+    .Some(line_label(line, fallback))
 }
 
 priv fn add_request(mut out: Grouped, mut slots: std.SecureMap<str, u64>, hit: Hit, label: Label, max: u64) {

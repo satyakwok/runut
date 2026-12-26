@@ -1,0 +1,4 @@
+{"time":"2026-12-27T01:44:24.101234567+07:00","level":"INFO","msg":"job started","request_id":"9f1c2b7e-0a51-4c1e-9d0a-000000000001","queue":"mail"}
+{"time":"2026-12-27T01:44:24.101234999+07:00","level":"WARN","msg":"queue is slow","request_id":"9f1c2b7e-0a51-4c1e-9d0a-000000000001","wait":812000000}
+{"time":"2026-12-26T18:44:24.101235001Z","level":"ERROR","msg":"job failed","request_id":"9f1c2b7e-0a51-4c1e-9d0a-000000000001","err":"timeout"}
+{"time":"2026-12-27T01:44:25.5+07:00","level":"INFO","msg":"job started","request_id":"9f1c2b7e-0a51-4c1e-9d0a-000000000002","queue":"mail"}

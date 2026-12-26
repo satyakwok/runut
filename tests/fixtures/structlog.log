@@ -1,0 +1,9 @@
+{"request_id": "st-7f3a9c01", "service": "mailer", "to": 1, "event": "send started", "level": "info", "timestamp": "2026-12-26T18:44:25.486616Z"}
+{"request_id": "st-7f3a9c01", "service": "mailer", "event": "send done", "level": "info", "timestamp": "2026-12-26T18:44:25.486862Z"}
+{"request_id": "st-7f3a9c02", "service": "mailer", "to": 2, "event": "send started", "level": "info", "timestamp": "2026-12-26T18:44:25.486964Z"}
+{"request_id": "st-7f3a9c02", "service": "mailer", "ms": 1200, "event": "smtp slow", "level": "warning", "timestamp": "2026-12-26T18:44:25.487003Z"}
+{"request_id": "st-7f3a9c02", "service": "mailer", "event": "smtp gone", "level": "critical", "timestamp": "2026-12-26T18:44:25.487049Z"}
+{"request_id": "st-7f3a9c03", "service": "mailer", "to": 3, "event": "send started", "level": "info", "timestamp": "2026-12-26T18:44:25.487081Z"}
+{"request_id": "st-7f3a9c03", "service": "mailer", "event": "send done", "level": "info", "timestamp": "2026-12-26T18:44:25.487100Z"}
+{"request_id": "st-7f3a9c04", "service": "mailer", "to": 4, "event": "send started", "level": "info", "timestamp": "2026-12-26T18:44:25.487124Z"}
+{"request_id": "st-7f3a9c04", "service": "mailer", "event": "send done", "level": "info", "timestamp": "2026-12-26T18:44:25.487141Z"}

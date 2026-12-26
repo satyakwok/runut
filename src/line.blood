@@ -18,16 +18,18 @@ pub struct Line {
     pub status: u64,
     pub service: Option<[u8]>,
     pub message: Option<[u8]>,
+    /// The process, as pino writes it. Only used to notice that an ID is used twice.
+    pub pid: [u8],
 }
 
-pub const ID_NAMES: [str; 5] = ["request_id", "requestId", "trace_id", "traceId", "correlation_id"]
+pub const ID_NAMES: [str; 6] = ["request_id", "requestId", "trace_id", "traceId", "correlation_id", "reqId"]
 pub const TIME_NAMES: [str; 4] = ["time", "ts", "timestamp", "@timestamp"]
 pub const LEVEL_NAMES: [str; 3] = ["level", "severity", "lvl"]
 
 priv const NO_RANK: u64 = 99
 
 @derive(Copy, Eq)
-priv enum Slot { Other, Id, Time, Level, Message, Service, Status }
+priv enum Slot { Other, Id, Time, Level, Message, Service, Status, Response, Pid }
 
 priv fn slot_of(key: [u8], id_name: str) -> (Slot, u64) {
     if !id_name.is_empty() && std.bytes.eq(key, id_name) { return (.Id, 0) }
@@ -35,9 +37,14 @@ priv fn slot_of(key: [u8], id_name: str) -> (Slot, u64) {
         2 => if std.bytes.eq(key, "ts") { (.Time, 1) } else { (.Other, 0) },
         3 => if std.bytes.eq(key, "msg") { (.Message, 0) }
             else if std.bytes.eq(key, "lvl") { (.Level, 2) }
+            else if std.bytes.eq(key, "res") { (.Response, 2) }
+            else if std.bytes.eq(key, "pid") { (.Pid, 0) }
             else { (.Other, 0) },
         4 => if std.bytes.eq(key, "time") { (.Time, 0) } else { (.Other, 0) },
-        5 => if std.bytes.eq(key, "level") { (.Level, 0) } else { (.Other, 0) },
+        5 => if std.bytes.eq(key, "level") { (.Level, 0) }
+            else if std.bytes.eq(key, "reqId") { (.Id, 5) }
+            else if std.bytes.eq(key, "event") { (.Message, 2) }
+            else { (.Other, 0) },
         6 => if std.bytes.eq(key, "status") { (.Status, 0) } else { (.Other, 0) },
         7 => if std.bytes.eq(key, "message") { (.Message, 1) }
             else if std.bytes.eq(key, "service") { (.Service, 0) }
@@ -51,6 +58,7 @@ priv fn slot_of(key: [u8], id_name: str) -> (Slot, u64) {
             else { (.Other, 0) },
         10 => if std.bytes.eq(key, "request_id") { (.Id, 0) }
             else if std.bytes.eq(key, "@timestamp") { (.Time, 3) }
+            else if std.bytes.eq(key, "statusCode") { (.Status, 1) }
             else { (.Other, 0) },
         14 => if std.bytes.eq(key, "correlation_id") { (.Id, 4) } else { (.Other, 0) },
         _ => (.Other, 0),
@@ -78,6 +86,30 @@ priv fn level_of(raw: [u8]) -> Level {
     if same_word(raw, "error") { return .Error }
     if same_word(raw, "fatal") || same_word(raw, "critical") { return .Fatal }
     if raw.len == 0 { .Missing } else { .Unknown }
+}
+
+/// The numbers pino and bunyan write. Other numbers mean other things in other loggers.
+priv fn level_number(raw: [u8]) -> Level {
+    if raw.len != 2 || raw[1] != '0' { return .Unknown }
+    match raw[0] {
+        '1' | '2' | '3' => .Low,
+        '4' => .Warn,
+        '5' => .Error,
+        '6' => .Fatal,
+        _ => .Unknown,
+    }
+}
+
+/// The level as shown. pino's numbers get their names.
+pub fn Line.level_shown(l: Line) -> str {
+    let raw = l.level_text
+    if raw.len == 2 && raw[1] == '0' {
+        let name = match raw[0] {
+            '1' => "trace", '2' => "debug", '3' => "info", '4' => "warn", '5' => "error", '6' => "fatal", _ => "",
+        }
+        if !name.is_empty() { return name }
+    }
+    clean(std.text.from_utf8_lossy(raw), 12)
 }
 
 /// Unix time in seconds or milliseconds. The size tells them apart: both ranges start in 1973,
@@ -141,11 +173,12 @@ priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
     let none: [u8] = src[0..0]
     let line = Line {
         id: .None, id_rank: NO_RANK, when: .Missing, level: .Missing, level_text: none,
-        status: 0, service: .None, message: .None,
+        status: 0, service: .None, message: .None, pid: none,
     }
     let when_rank = NO_RANK
     let level_rank = NO_RANK
     let message_rank = NO_RANK
+    let status_rank = NO_RANK
     while p.next_field_key()? is .Some(key) {
         let (slot, rank) = slot_of(key, id_name)
         if slot == Slot.Other {
@@ -153,6 +186,18 @@ priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
             continue
         }
         let kind = p.peek_kind()?
+        if slot == Slot.Response && kind is .Object {
+            let from = p.offset()
+            p.skip_value()?
+            if status_rank > rank && std.json.Cursor.new(src[from..p.offset()]).get_field("statusCode")? is .Some(code) {
+                let found = status_of(code.raw()?)
+                if found > 0 {
+                    line.status = found
+                    status_rank = rank
+                }
+            }
+            continue
+        }
         let is_text = kind is .Str
         if !is_text && !(kind is .Number) {
             p.skip_value()?
@@ -177,7 +222,7 @@ priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
                 } else if when_rank == NO_RANK { line.when = .Unreadable }
             },
             .Level => if rank < level_rank {
-                line.level = if is_text { level_of(raw) } else { .Unknown }
+                line.level = if is_text { level_of(raw) } else { level_number(raw) }
                 line.level_text = raw
                 level_rank = rank
             },
@@ -186,8 +231,12 @@ priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
                 message_rank = rank
             },
             .Service => if is_text && raw.len > 0 { line.service = .Some(raw) },
-            .Status => line.status = status_of(raw),
-            .Other => (),
+            .Status => if rank < status_rank && status_of(raw) > 0 {
+                line.status = status_of(raw)
+                status_rank = rank
+            },
+            .Pid => line.pid = raw,
+            .Response | .Other => (),
         }
     }
     if !p.at_end() { fail std.json.Bad { at: p.offset(), expected: "end of line", found: .Missing } }
@@ -196,6 +245,23 @@ priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
 
 pub fn Line.failed(l: Line) -> bool { l.level == Level.Error || l.level == Level.Fatal || l.status >= 500 }
 pub fn Line.problem(l: Line) -> bool { l.level == Level.Warn || Line.failed(l) }
+
+/// Whether an ID looks like a counter that starts again with every process: `17`, `req-2`,
+/// `job_12`, and `req-1k`, because Fastify counts in base 36.
+pub fn counter_id(raw: [u8]) -> bool {
+    if raw.len == 0 || raw.len > 12 { return false }
+    if std.bytes.starts_with(raw, "req-") && raw.len > 4 && raw.len <= 10 {
+        let plain = for c in raw[4..raw.len] { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) { break false } } else { true }
+        if plain { return true }
+    }
+    let i: u64 = 0
+    while i < raw.len && ((raw[i] >= 'a' && raw[i] <= 'z') || (raw[i] >= 'A' && raw[i] <= 'Z')) { i += 1 }
+    if i > 0 && i < raw.len && (raw[i] == '-' || raw[i] == '_' || raw[i] == ':' || raw[i] == '#') { i += 1 }
+    let digits = raw.len - i
+    if digits == 0 || digits > 7 { return false }
+    for c in raw[i..raw.len] { if c < '0' || c > '9' { return false } }
+    true
+}
 
 /// The unescaped text of a raw JSON string body.
 pub fn unescape(raw: [u8]) -> str { std.json.key_str(raw) ?? "" }

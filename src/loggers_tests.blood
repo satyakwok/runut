@@ -1,0 +1,62 @@
+/// Lines written by real loggers. tests/fixtures/README.md says how they were made.
+namespace runut
+
+priv fn on(names: [str]) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Random, std.tasks.Tasks } fails { std.Malformed } {
+    let args: Vec<str> = ["--json"]
+    for n in names { args.push("tests/fixtures/${n}") }
+    go(args.view_of(), Limits {})?.out
+}
+
+test "Fastify and pino: numeric levels, reqId, res.statusCode" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let out = on(["fastify.log"])?
+        // The second one has no error line, only an info line with status 503.
+        assert groups_in(out)? == ["1 fastify.log db timeout after <n>ms, retry <n>", "1 fastify.log cache miss"]
+        assert summary(out, "skipped")? == 0
+        assert out.contains("\"level\":\"warn\"") && out.contains("\"status\":503")
+        assert !out.contains("does not know") && !out.contains("WARNING")
+    }
+}
+
+test "structlog, winston and slog" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        assert groups_in(on(["structlog.log"])?)? == ["1 mailer smtp slow"]
+        assert groups_in(on(["winston.log"])?)? == ["1 billing tax service slow, <n>ms"]
+        let slog = on(["slog.log"])?
+        assert groups_in(slog)? == ["1 slog.log queue is slow"]
+        // The offsets differ, so only the instant gives the right order, down to nanoseconds.
+        assert slog.find("job started")? < slog.find("queue is slow\",\"file")? && slog.find("queue is slow\",\"file")? < slog.find("job failed")?
+        for name in ["structlog.log", "winston.log", "slog.log"] {
+            let out = on([name.clone()])?
+            assert !out.contains("no time") && !out.contains("cannot be read") && !out.contains("does not know")
+        }
+    }
+}
+
+test "counter IDs used by two services or after a restart give a warning" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        // One file, but the process started twice.
+        assert on(["fastify-api.log"])?.contains("WARNING: 2 of 2 failed requests may be mixed up.")
+        assert on(["fastify-api.log", "fastify-web.log"])?.contains("like 'req-2'")
+        assert !on(["fastify-web.log"])?.contains("WARNING")
+        // A long ID in two files is normal, that is how services share it.
+        assert !on(["winston.log", "structlog.log", "slog.log"])?.contains("WARNING")
+    }
+}
+
+test "which IDs look like counters" {
+    for id in ["1", "4711", "req-1", "req-2", "req-1k", "req-zz9", "job_12", "r7", "REQ:15"] { assert counter_id(id) }
+    for id in ["", "req-", "63cbe1e459320dd7", "b7c1f0a2-0000-4000-8000-000000000001", "1767607200", "a1b2c3", "st-7f3a9c01", "abc"] { assert !counter_id(id) }
+}
+
+test "fields of real loggers" {
+    let .Some(a) = read_line(r#"{"level":50,"reqId":"req-2","res":{"statusCode":500},"err":{"message":"x"},"msg":"y"}"#, "") else { assert false; return }
+    assert a.level == Level.Error && a.status == 500 && unescape(a.id ?? b"") == "req-2" && unescape(a.message ?? b"") == "y"
+    let .Some(b) = read_line(r#"{"level":60,"statusCode":503,"res":{"statusCode":200},"event":"e"}"#, "") else { assert false; return }
+    assert b.level == Level.Fatal && b.status == 503 && unescape(b.message ?? b"") == "e"
+    // Not a number pino uses: said, not guessed.
+    let .Some(c) = read_line(r#"{"level":3,"res":"text","status":"done","statusCode":"501"}"#, "") else { assert false; return }
+    assert c.level == Level.Unknown && c.status == 501
+    let .Some(d) = read_line(r#"{"res":{"statusCode":null},"level":30}"#, "") else { assert false; return }
+    assert d.level == Level.Low && d.status == 0
+}

@@ -35,7 +35,7 @@ test "levels in any case" {
         let .Some(l) = read_line("{\"level\":\"${name}\"}", "") else { assert false; return }
         assert l.problem() && !l.failed()
     }
-    let .Some(n) = read_line(r#"{"level":50}"#, "") else { assert false; return }
+    let .Some(n) = read_line(r#"{"level":55}"#, "") else { assert false; return }
     assert n.level == Level.Unknown && !n.problem()
 }
 

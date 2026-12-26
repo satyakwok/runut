@@ -15,6 +15,11 @@ pub struct Plan {
     pub cache: u64,
     /// Every service names its fields in its own way, and orders writes Unix milliseconds.
     pub mixed: bool = false,
+    /// Percent of all requests in which gateway first warns that a token expires soon. Harmless.
+    pub noise: u16 = 0,
+    /// Percent of the requests that work in which payments first waits for its database pool, the
+    /// same warning as in the pool failure.
+    pub recover: u16 = 0,
     /// Start of the logs, Unix milliseconds. 2026-01-05T10:00:00Z.
     pub start_ms: u64 = 1_767_607_200_000,
 }
@@ -75,6 +80,10 @@ priv fn request(p: Plan, i: u64, mut r: Rand, mut out: Vec<Entry>) {
     let user = r.below(90000) + 1000
     let fault = fault_of(p, i)
     put(mut out, mut order, t, 0, "info", "POST /checkout from user ${user}", 0, id)
+    // Not taken from `r`, so the other lines are the same with and without the extra warnings.
+    let extra = Rand { state: p.seed * 1_000_003 + i }
+    if extra.below(100) < p.noise.to_u64() { put(mut out, mut order, t, 0, "warn", "token expires soon", 0, id) }
+    let recovers = fault == Fault.None && extra.below(100) < p.recover.to_u64()
     t += r.below(3) + 1
     put(mut out, mut order, t, 1, "info", "order started for cart ${cart}", 0, id)
     t += r.below(5) + 1
@@ -99,6 +108,7 @@ priv fn request(p: Plan, i: u64, mut r: Rand, mut out: Vec<Entry>) {
         put(mut out, mut order, t + 805, 0, "error", "POST /checkout failed for user ${user}", 502, id)
         return
     }
+    if recovers { put(mut out, mut order, t + 1, 2, "warn", "db pool empty, waited ${extra.below(90) + 10}ms", 0, id) }
     // A slow query on a request that works. It must not be reported.
     if fault == Fault.None && r.below(200) == 0 { put(mut out, mut order, t + 2, 2, "warn", "slow query took ${r.below(400) + 100}ms", 0, id) }
     t += r.below(20) + 5
@@ -161,17 +171,21 @@ pub fn batch(p: Plan, mut r: Rand, from: u64, to: u64, mut out: [std.bytes.Bytes
     for e in entries { write_entry(p, e, mut out[e.service]) }
 }
 
-/// `loggen DIR SEED REQUESTS POOL LOCK CACHE [mixed]` writes gateway.log, orders.log,
+/// `loggen DIR SEED REQUESTS POOL LOCK CACHE [mixed | NOISE RECOVER]` writes gateway.log, orders.log,
 /// payments.log and stock.log to DIR, which must exist.
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() < 6 {
-            std.sys.Stdio.eprintln("usage: loggen DIR SEED REQUESTS POOL LOCK CACHE [mixed]")
+            std.sys.Stdio.eprintln("usage: loggen DIR SEED REQUESTS POOL LOCK CACHE [mixed | NOISE RECOVER]")
             return 2
         }
         let n: Vec<u64> = [std.num.parse_u64(a) ?? 0 for a in args.view_of()[1..6]]
         let p = Plan { seed: n[0], requests: n[1], pool: n[2], lock: n[3], cache: n[4], mixed: args.contains("mixed") }
+        if args.len() == 8 {
+            p.noise = (std.num.parse_u64(args[6]) ?? 0).to_u16()
+            p.recover = (std.num.parse_u64(args[7]) ?? 0).to_u16()
+        }
         for s in SERVICES { std.sys.write_text("${args[0]}/${s}.log", "")? }
         let r = Rand.new(p)
         let out: [std.bytes.Bytes; 4] = [std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new()]

@@ -1,0 +1,9 @@
+{"level":"info","message":"invoice started","requestId":"b7c1f0a2-0000-4000-8000-000000000001","service":"billing","timestamp":"2026-12-26T18:44:25.315Z"}
+{"level":"info","message":"invoice done","requestId":"b7c1f0a2-0000-4000-8000-000000000001","service":"billing","timestamp":"2026-12-26T18:44:25.318Z"}
+{"level":"info","message":"invoice started","requestId":"b7c1f0a2-0000-4000-8000-000000000002","service":"billing","timestamp":"2026-12-26T18:44:25.319Z"}
+{"level":"info","message":"invoice done","requestId":"b7c1f0a2-0000-4000-8000-000000000002","service":"billing","timestamp":"2026-12-26T18:44:25.319Z"}
+{"level":"info","message":"invoice started","requestId":"b7c1f0a2-0000-4000-8000-000000000003","service":"billing","timestamp":"2026-12-26T18:44:25.319Z"}
+{"level":"warn","message":"tax service slow, 812ms","requestId":"b7c1f0a2-0000-4000-8000-000000000003","service":"billing","timestamp":"2026-12-26T18:44:25.319Z"}
+{"level":"error","message":"invoice failed","requestId":"b7c1f0a2-0000-4000-8000-000000000003","service":"billing","statusCode":500,"timestamp":"2026-12-26T18:44:25.320Z"}
+{"level":"info","message":"invoice started","requestId":"b7c1f0a2-0000-4000-8000-000000000004","service":"billing","timestamp":"2026-12-26T18:44:25.320Z"}
+{"level":"info","message":"invoice done","requestId":"b7c1f0a2-0000-4000-8000-000000000004","service":"billing","timestamp":"2026-12-26T18:44:25.320Z"}
