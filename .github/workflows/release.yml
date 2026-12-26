@@ -16,7 +16,6 @@ jobs:
         include:
           - { os: ubuntu-24.04, name: linux-x86_64, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-musl }
-          - { os: macos-15, name: macos-arm64, target: macos-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -34,8 +33,7 @@ jobs:
             exit 1
           fi
           echo "NAME=runut-$version-$SYSTEM" >> "$GITHUB_ENV"
-      - name: Prepare Linux
-        if: runner.os == 'Linux'
+      - name: Install Clang and musl
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy clang musl-dev
@@ -49,7 +47,7 @@ jobs:
           mkdir -p "dist/$NAME"
           blood build --release runut.main --target "$TARGET" -o "dist/$NAME/runut"
           cp README.md LICENSE "dist/$NAME/"
-          COPYFILE_DISABLE=1 tar -C dist -czf "$NAME.tar.gz" "$NAME"
+          tar -C dist -czf "$NAME.tar.gz" "$NAME"
           ls -l "$NAME.tar.gz" "dist/$NAME"
       - name: Run the packed file
         run: |
@@ -59,7 +57,6 @@ jobs:
           "$RUNNER_TEMP/packed/$NAME/runut" --version
           "$RUNNER_TEMP/packed/$NAME/runut" winston.log fastify.log slog-text.log | diff expected.txt -
       - name: Run it on other Linux systems
-        if: runner.os == 'Linux'
         run: |
           for image in debian:12 ubuntu:22.04 alpine:3.22; do
             echo "$image"

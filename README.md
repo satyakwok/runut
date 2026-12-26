@@ -44,9 +44,9 @@ runut gateway.log orders.log payments.log stock.log
 
 ## Install
 
-Files for Linux (`linux-x86_64`, `linux-arm64`) and macOS 15 or newer on Apple
-silicon (`macos-arm64`). The Linux files are static, so they run on any distro.
-Set `name` to the one you need:
+There are files for Linux: `linux-x86_64` and `linux-arm64`. They are static, so
+they run on any distro. On macOS, build from source. Set `name` to the one you
+need:
 
 ```sh
 name=runut-0.1.0-linux-x86_64
@@ -59,13 +59,12 @@ cp "$name/runut" ~/.local/bin/
 ~/.local/bin/runut --version
 ```
 
-On macOS, use `shasum -a 256` in place of `sha256sum`. To type only `runut`,
-`~/.local/bin` has to be in your `PATH`.
+To type only `runut`, `~/.local/bin` has to be in your `PATH`.
 
 ### Build from source
 
 You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and Clang 16 or
-newer.
+newer. On macOS you need version 15 or newer and Apple silicon.
 
 ```sh
 git clone https://github.com/satyakwok/runut
