@@ -58,13 +58,15 @@ pub struct State {
     pub first_any: Vec<Hit>,
     pub counts: Vec<u64>,
     pub judge: Judge,
+    // Failed lines without an ID.
+    pub no_id: Grouped,
     pub changed: bool,
 }
 
 pub fn State.new(limits: Limits, id_name: str, keep_warnings: bool) -> State needs { std.sys.Random } fails { Stop } {
     let key = std.crypto.SipKey.random() ?? fail Stop { msg: "cannot get random bytes from the system" }
     State {
-        key, judge: Judge.new(key, !keep_warnings), first_any: [],
+        key, no_id: Grouped.new(key), judge: Judge.new(key, !keep_warnings), first_any: [],
         limits, id_name: id_name.clone(), totals: Totals {}, ids: std.SecureMap.with_key(key), id_bytes: 0, ids_lost: 0,
         hits: [], hits_lost: 0, first: [], counts: [], changed: false,
     }
@@ -89,6 +91,7 @@ priv struct Stripe { from: u64, to: u64 }
 priv struct Found {
     totals: Totals,
     ids: Vec<Vec<u8>>,
+    no_id: Grouped,
     // Sampled hashes of all IDs, and of the failed ones.
     seen: Vec<u64>,
     failed: Vec<u64>,
@@ -122,12 +125,21 @@ priv fn id_key(line: Line, raw: [u8], file: u64, mut buf: std.bytes.Bytes) -> [u
 // No random seed, so the sample is the same on every run.
 priv fn id_hash(id: [u8]) -> u64 { std.hash.xxh64(id, 0) }
 
-priv fn find_failed(data: [u8], id_name: str, look: Look) -> Found {
+priv fn hit_of(line: Line, start: u64, end: u64, number: u64) -> Hit {
+    let (ns, timed): (i64, bool) = if line.when is .At { ns } { (ns, true) } else { (0, false) }
+    Hit {
+        ns, at: start, line: number, id: 0, file: 0, len: (end - start).to_u32(),
+        timed, problem: line.problem(), sure: line.failed(), pattern: NO_PATTERN,
+    }
+}
+
+priv fn find_failed(data: [u8], id_name: str, fallback: str, key: std.crypto.SipKey, max: u64, look: Look) -> Found {
     let t = Totals {}
     let buf = std.bytes.Bytes.new()
     let seen: Vec<u64> = []
     let failed: Vec<u64> = []
     let ids: Vec<Vec<u8>> = []
+    let no_id = Grouped.new(key)
     let at: u64 = 0
     while at < data.len {
         let start = at
@@ -147,7 +159,10 @@ priv fn find_failed(data: [u8], id_name: str, look: Look) -> Found {
             if t.level_seen.is_empty() { t.level_seen = clean(std.text.from_utf8_lossy(line.level_text), 40) }
         }
         let .Some(raw) = line.id else {
-            if line.failed() { t.no_id += 1 }
+            if line.failed() {
+                t.no_id += 1
+                no_id.add_hit(line_label(line, fallback), hit_of(line, start, end, t.lines), max)
+            }
             continue
         }
         t.with_id += 1
@@ -172,7 +187,7 @@ priv fn find_failed(data: [u8], id_name: str, look: Look) -> Found {
     seen.dedup()
     failed.sort()
     failed.dedup()
-    Found { totals: t, ids, seen, failed }
+    Found { totals: t, ids, no_id, seen, failed }
 }
 
 priv fn find_hits(data: [u8], id_name: str, ids: std.SecureMap<Vec<u8>, ()>, good: [u64], fallback: str, key: std.crypto.SipKey, look: Look) -> Hits {
@@ -196,11 +211,10 @@ priv fn find_hits(data: [u8], id_name: str, ids: std.SecureMap<Vec<u8>, ()>, goo
             out.pairs.push(Pair { pattern: pattern_of(mut out.patterns, mut known, line, fallback), hash: h })
             continue
         }
-        let (ns, timed): (i64, bool) = if line.when is .At { ns } { (ns, true) } else { (0, false) }
         out.hits.push(Hit {
-            ns, at: start, line: out.lines, id: slot.to_u32(), file: 0, len: (end - start).to_u32(),
-            timed, problem: line.problem(), sure: line.failed(),
+            id: slot.to_u32(),
             pattern: if look.judge && warning { pattern_of(mut out.patterns, mut known, line, fallback) } else { NO_PATTERN },
+            ..hit_of(line, start, end, out.lines)
         })
     }
     out
@@ -244,13 +258,27 @@ priv fn add_totals(mut t: Totals, more: Totals) {
     for i in 0..6u64 { t.id_fields[i] += more.id_fields[i] }
 }
 
-priv fn first_block(data: [u8], file: u64, mut st: State) needs { std.tasks.Tasks } {
+priv fn first_block(data: [u8], file: u64, fallback: str, at: u64, line: u64, mut st: State) -> u64 needs { std.tasks.Tasks } {
     let parts = stripes_of(data, std.tasks.Tasks.width())
     let name: view str = st.id_name
     let look = Look { judge: st.judge.on, mask: st.judge.mask(), file }
-    let found = std.tasks.par_map(parts.view_of(), |s: Stripe| -> Found { find_failed(data[s.from..s.to], name, look) })
+    let key = st.key
+    let max = st.limits.groups
+    let lines: u64 = 0
+    let k: u64 = 0
+    let found = std.tasks.par_map(parts.view_of(), |s: Stripe| -> Found { find_failed(data[s.from..s.to], name, fallback, key, max, look) })
     for f in move found {
-        let Found { totals, ids, seen, failed } = move f
+        let Found { totals, ids, no_id, seen, failed } = move f
+        let Grouped { groups, lost, .. } = move no_id
+        st.no_id.lost += lost
+        for g in move groups {
+            let hit = g.example
+            let group = move g
+            group.example = Hit { at: at + parts[k].from + hit.at, line: line + lines + hit.line, file: file.to_u32(), ..hit }
+            st.no_id.add(shape_key(group.service, group.message), move group, max)
+        }
+        lines += totals.lines
+        k += 1
         add_totals(mut st.totals, totals)
         if look.judge { st.judge.add_seen(seen, failed, st.limits.seen) }
         for id in move ids {
@@ -263,6 +291,7 @@ priv fn first_block(data: [u8], file: u64, mut st: State) needs { std.tasks.Task
             st.ids.insert(move id, ())
         }
     }
+    lines
 }
 
 priv fn second_block(data: [u8], file: u64, fallback: str, at: u64, line: u64, mut st: State) -> u64 needs { std.tasks.Tasks } {
@@ -299,6 +328,7 @@ priv fn walk(input: Input, second: bool, mut st: State) needs { std.sys.Fs, std.
         let fd = open_source(input, k)?
         defer close_source(move fd)
         let len = input.sources[k].len
+        let fallback = input.sources[k].service.clone()
         let at: u64 = 0
         let line: u64 = 0
         while at < len {
@@ -330,8 +360,7 @@ priv fn walk(input: Input, second: bool, mut st: State) needs { std.sys.Fs, std.
                 }
                 continue
             }
-            if second { line += second_block(data[0..end], k, input.sources[k].service, at, line, mut st) }
-            else { first_block(data[0..end], k, mut st) }
+            line += if second { second_block(data[0..end], k, fallback, at, line, mut st) } else { first_block(data[0..end], k, fallback, at, line, mut st) }
             if got < want { break }
             at += end
         }
@@ -341,6 +370,7 @@ priv fn walk(input: Input, second: bool, mut st: State) needs { std.sys.Fs, std.
 pub fn scan(input: Input, mut st: State) needs { std.sys.Fs, std.tasks.Tasks } fails { Stop } {
     walk(input, false, mut st)?
     st.judge.end_first_pass(st.limits.seen)
+    st.no_id.sort()
     let n = st.ids.len()
     if n == 0 { return }
     let empty = Hit { ns: 0, at: 0, line: 0, id: 0, file: 0, len: 0, timed: false, problem: false, sure: false, pattern: NO_PATTERN }

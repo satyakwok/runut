@@ -2,7 +2,8 @@
 
 Finds failed requests in JSON logs, groups them by the first problem seen,
 and shows one example timeline for each group. You do not give it a request
-ID or a healthy log to compare with. The logs must have a request ID field.
+ID or a healthy log to compare with. Without a request ID in the logs it can only
+group the failures.
 
 Written in [Blood](https://github.com/anomalyco/blood) 0.0.23.
 
@@ -127,6 +128,12 @@ Skipped warnings, about as common in requests that did not fail:
 runut compares at most 500,000 requests. If there are more, it takes a sample
 by a hash of the ID, so every run gives the same result, and says so.
 
+## Failed lines without a request ID
+
+They cannot be joined into requests. runut groups them by service and message,
+with counts, times and one example line, in a part of their own. That part shows
+failures, not first problems.
+
 ## Short counter IDs
 
 Fastify counts requests in each process: `req-1`, `req-2` and so on. Two
@@ -151,7 +158,7 @@ an ID that is unique. In Fastify that is the `genReqId` option.
   than half of the successful requests, it is always skipped. Check the list of
   skipped warnings.
 - A failure that logs no error level and no status of 500 or more is not
-  seen. A failed line without a request ID is counted, but not grouped.
+  seen.
 - Lines are joined only when the ID values are equal. If one service logs
   `request_id` and another only `trace_id` with a different value, they are
   not joined.

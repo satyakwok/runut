@@ -23,6 +23,7 @@ pub struct Group {
 pub struct Grouped {
     pub groups: Vec<Group>,
     pub lost: u64,
+    priv slots: std.SecureMap<str, u64>,
 }
 
 pub const ROWS_MAX: u64 = 20
@@ -37,17 +38,23 @@ priv fn text_of(raw: Option<[u8]>, fallback: str) -> str {
     }
 }
 
-priv fn read_row(input: Input, id_name: str, hit: Hit, fd: Option<std.os.Fd>, mut buf: std.bytes.Bytes) -> Option<Row> needs { std.sys.Fs } fails { Stop } {
-    let got = read_source(input, hit.file.to_u64(), fd, hit.at, hit.len.to_u64(), mut buf)?
-    if got < hit.len.to_u64() { return .None }
-    let .Some(line) = read_line(buf.view_of(), id_name) else { return .None }
+pub fn read_row(input: Input, mut st: State, hit: Hit) -> Option<Row> needs { std.sys.Fs } fails { Stop } {
+    let file = hit.file.to_u64()
+    let fd = open_source(input, file)?
+    defer close_source(move fd)
+    let buf = std.bytes.Bytes.new()
+    let _ = read_source(input, file, fd, hit.at, hit.len.to_u64(), mut buf)?
+    let .Some(line) = read_line(buf.view_of(), st.id_name) else {
+        st.changed = true
+        return .None
+    }
     .Some(Row {
         hit,
-        service: clean(text_of(line.service, input.sources[hit.file.to_u64()].service), TEXT_MAX),
+        service: clean(text_of(line.service, input.sources[file].service), TEXT_MAX),
         level: line.level_shown(),
         status: line.status,
-        message: text_of(line.message, NO_MESSAGE),
-        file: input.sources[hit.file.to_u64()].shown.clone(),
+        message: clean(text_of(line.message, NO_MESSAGE), TEXT_MAX),
+        file: input.sources[file].shown.clone(),
     })
 }
 
@@ -66,25 +73,35 @@ pub fn line_label(line: Line, fallback: str) -> Label {
     Label { service, message, key }
 }
 
-priv fn add_request(mut out: Grouped, mut slots: std.SecureMap<str, u64>, hit: Hit, label: Label, max: u64) {
-    if slots.get_cloned_str(label.key) is .Some(k) {
-        join_group(mut out.groups[k], hit, label.message)
+pub fn Grouped.new(key: std.crypto.SipKey) -> Grouped { Grouped { groups: [], lost: 0, slots: std.SecureMap.with_key(key) } }
+
+pub fn Grouped.add(mut out: Grouped, move key: str, move g: Group, max: u64) {
+    if out.slots.get_cloned_str(key) is .Some(k) {
+        join_group(mut out.groups[k], g)
         return
     }
     if out.groups.len() >= max {
-        out.lost += 1
+        out.lost += g.count
         return
     }
-    slots.insert(label.key.clone(), out.groups.len())
-    out.groups.push(Group {
-        service: label.service.clone(), message: label.message.clone(), count: 1,
-        untimed: if hit.timed { 0 } else { 1 }, from_ns: hit.ns, to_ns: hit.ns, example: hit,
-    })
+    out.slots.insert(move key, out.groups.len())
+    out.groups.push(move g)
+}
+
+pub fn Grouped.add_hit(mut out: Grouped, move label: Label, hit: Hit, max: u64) {
+    let Label { service, message, key } = move label
+    let g = Group { service, message, count: 1, untimed: if hit.timed { 0 } else { 1 }, from_ns: hit.ns, to_ns: hit.ns, example: hit }
+    out.add(move key, move g, max)
+}
+
+pub fn Grouped.sort(mut out: Grouped) {
+    out.groups.sort_by { (a: Group, b: Group) -> std.Ordering =>
+        if a.count != b.count { b.count.cmp(a.count) } else { hit_order(a.example, b.example) }
+    }
 }
 
 pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs, std.tasks.Tasks } fails { Stop } {
-    let slots: std.SecureMap<str, u64> = std.SecureMap.with_key(st.key)
-    let out = Grouped { groups: [], lost: 0 }
+    let out = Grouped.new(st.key)
     // In file order, so each file is opened once and read forward.
     let order: Vec<Hit> = [h for h in st.first if h.problem]
     if order.len() < st.first.len() { st.changed = true }
@@ -111,18 +128,20 @@ pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs
             let labels = std.tasks.par_map(cuts.view_of(), |c: Cut| -> Option<Label> {
                 if read_line(data[c.from..c.to], id_name) is .Some(line) { .Some(line_label(line, fallback)) } else { .None }
             })
-            for k in 0..cuts.len() {
-                if labels[k] is .Some(label) { add_request(mut out, mut slots, cuts[k].hit, label, st.limits.groups) }
-                else {
-                    st.changed = true
-                    out.lost += 1
+            let k: u64 = 0
+            for found in move labels {
+                match move found {
+                    .Some(label) => out.add_hit(move label, cuts[k].hit, st.limits.groups),
+                    .None => {
+                        st.changed = true
+                        out.lost += 1
+                    },
                 }
+                k += 1
             }
         }
     }
-    out.groups.sort_by { (a: Group, b: Group) -> std.Ordering =>
-        if a.count != b.count { b.count.cmp(a.count) } else { hit_order(a.example, b.example) }
-    }
+    out.sort()
     move out
 }
 
@@ -131,15 +150,16 @@ pub fn keep_hex(mut message: str, other: str) {
     if other.contains("<hex>") && !message.contains("<hex>") { message = other.clone() }
 }
 
-priv fn join_group(mut g: Group, hit: Hit, message: str) {
-    g.count += 1
-    keep_hex(mut g.message, message)
-    if hit.timed {
-        let first_timed = g.count - 1 == g.untimed
-        if first_timed || hit.ns < g.from_ns { g.from_ns = hit.ns }
-        if first_timed || hit.ns > g.to_ns { g.to_ns = hit.ns }
-    } else { g.untimed += 1 }
-    if hit_order(hit, g.example) == .Less { g.example = hit }
+priv fn join_group(mut g: Group, more: Group) {
+    keep_hex(mut g.message, more.message)
+    if more.count > more.untimed {
+        let first_timed = g.count == g.untimed
+        if first_timed || more.from_ns < g.from_ns { g.from_ns = more.from_ns }
+        if first_timed || more.to_ns > g.to_ns { g.to_ns = more.to_ns }
+    }
+    g.count += more.count
+    g.untimed += more.untimed
+    if hit_order(more.example, g.example) == .Less { g.example = more.example }
 }
 
 pub struct Example {
@@ -171,18 +191,9 @@ pub fn example_of(input: Input, mut st: State, g: Group) -> Example needs { std.
     let to = std.num.min(end, from + ROWS_MAX)
     let total = st.counts[id.to_u64()]
     let out = Example { id: st.shown_id(id), rows: [], total, before: from - lo, after: end - to, lost: total - (end - lo) }
-    let buf = std.bytes.Bytes.new()
     for i in from..to {
         let hit = st.hits[i]
-        let fd = open_source(input, hit.file.to_u64())?
-        defer close_source(move fd)
-        match read_row(input, st.id_name, hit, fd, mut buf)? {
-            .Some(row) => {
-                let shown = clean(row.message, TEXT_MAX)
-                out.rows.push(Row { message: shown, ..row })
-            },
-            .None => st.changed = true,
-        }
+        if read_row(input, mut st, hit)? is .Some(row) { out.rows.push(row) }
     }
     move out
 }

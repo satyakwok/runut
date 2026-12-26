@@ -232,6 +232,26 @@ test "no ID field: say so and list the fields" {
     }
 }
 
+priv fn error_at(sec: u64, rest: str) -> str { "{\"ts\":${1767607200 + sec},\"level\":\"error\",\"msg\":\"${rest}}\n" }
+
+test "failed lines without an ID are grouped, and called failures" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.write_text("a.log", "{\"level\":\"info\"}\n${error_at(9, "disk 7 full\"")}${error_at(3, "disk 8 full\"")}${error_at(5, "bye\"")}")?
+        for block in [16_777_216u64, 80] {
+            let r = go(["a.log"], Limits { block })?
+            assert r.out.starts_with("No request ID, so this shows failures, not first problems:\n\n2 failed lines in a.log:\n  disk <n> full\n  first 2026-01-05T10:00:03.000Z, last 2026-01-05T10:00:09.000Z\n  example:\n      2026-01-05T10:00:03.000  a.log  error  disk 8 full  a.log:3\n\n1 failed line in a.log:\n  bye\n")
+        }
+        std.sys.write_text("b.log", error_at(4, "boom\",\"request_id\":\"63cbe1e459320dd7\""))?
+        let both = go(["a.log", "b.log"], Limits {})?.out
+        assert both.starts_with("1 failed request, first problem seen in b.log:\n  boom\n")
+        assert both.contains("\nFailed lines without a request ID. This part shows failures, not first problems:\n\n2 failed lines in a.log:")
+        let json = go(["--json", "a.log", "b.log"], Limits {})?.out
+        assert groups_in(json)? == ["1 b.log boom"]
+        assert std.json.Cursor.new(json).field("failures_without_id")?.field("groups_total")?.as_u64()? == 2
+        assert go(["a.log"], Limits { groups: 1 })?.out.contains("INCOMPLETE: 1 failed line without an ID not in any group")
+    }
+}
+
 test "limits are reported and the counts stay honest" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         put_logs(PLAN)?
