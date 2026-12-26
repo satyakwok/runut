@@ -55,31 +55,37 @@ You need Blood 0.0.23 and Clang 16 or newer.
 ## Use
 
 ```text
-runut [--id NAME] [--all] [--json] [FILE...]
+runut [--id NAME] [--all] [--json] [--keep-warnings] [FILE...]
 ```
 
 - With no file, or with `-`, it reads standard input.
 - `--id NAME` sets the field that holds the request ID.
 - `--all` shows all groups, not only the 10 biggest.
 - `--json` prints the same data as JSON.
+- `--keep-warnings` uses every warning, also the common ones. See below.
 - Exit code 0 means it ran, also when it found failures. 2 means wrong use
   or a file that cannot be read.
 
 ## What it reads
 
-One JSON object per line. Other lines are skipped and counted. Only
-top-level fields are used:
+One JSON object per line. Other lines are skipped and counted. These fields
+are used, at the top level except for `res.statusCode`:
 
 | What | Field names, the first one found is used |
 |---|---|
 | time | `time`, `ts`, `timestamp`, `@timestamp`: RFC 3339, or Unix seconds or milliseconds |
 | level | `level`, `severity`, `lvl`, in any case |
-| message | `msg`, `message` |
+| message | `msg`, `message`, `event` |
 | service | `service`, or else the file name |
-| status | `status` |
-| request ID | `request_id`, `requestId`, `trace_id`, `traceId`, `correlation_id` |
+| status | `status`, `statusCode`, `res.statusCode` |
+| request ID | `request_id`, `requestId`, `trace_id`, `traceId`, `correlation_id`, `reqId` |
 
-`warning` is read as warn, and `critical` as fatal.
+`warning` is read as warn, and `critical` as fatal. The numbers of pino work
+too: 40 is warn, 50 is error, 60 is fatal. runut says so when it meets a level
+it does not know.
+
+The tests use short logs written by Fastify (pino), winston and structlog. The
+sample for Go's slog was written by hand in its format.
 
 ## How it works
 
@@ -88,17 +94,62 @@ top-level fields are used:
 2. The second pass finds all lines with those IDs in all files, and sorts
    them by time.
 3. The first problem of a request is its earliest line with level warn,
-   error or fatal, or with status 500 or more.
+   error or fatal, or with status 500 or more. Common warnings are skipped,
+   see the next part.
 4. Requests with the same service and message are one group. UUIDs, hex
    values and numbers in the message are replaced by `<id>`, `<hex>` and
    `<n>`.
+
+## Common warnings
+
+Some warnings are in every kind of request. If one comes early in a failed
+request, it looks like the first problem. So runut compares each warning
+(service and message) with the requests in the same files that did not fail:
+
+- It is skipped if its share in failed requests is less than 2 times its share
+  in successful ones, or if the difference can be chance (a G-test, 5% level).
+- The next problem in the request is used instead.
+- A warning that no successful request has is never skipped. Error, fatal and
+  status 500 or more are never skipped.
+- With fewer than 20 successful requests nothing is skipped, and runut says so.
+
+Skipped warnings are always listed, here with a warning added to a quarter of
+the requests:
+
+```text
+Skipped warnings, about as common in requests that did not fail:
+  gateway: token expires soon
+    in 33.3% of failed requests (25 of 75), 24.8% of successful ones (725 of 2,925)
+    came before the first problem in 25 failed requests
+  Use --keep-warnings to use them.
+```
+
+runut compares at most 500,000 requests. If there are more, it takes a sample
+by a hash of the ID, so every run gives the same result, and says so.
+
+## IDs that are used twice
+
+Fastify counts requests in each process: `req-1`, `req-2` and so on. Two
+services, or one service after a restart, use the same IDs again. runut then
+joins lines of different requests, and cannot tell them apart.
+
+It prints a `WARNING` when a failed request has a short counter ID that is used
+in more than one file, service or process (`pid`). The results are not changed.
+A restart inside one file is only seen if the lines have a `pid`.
+
+Read one service and one run at a time, or log an ID that is unique. In Fastify
+that is the `genReqId` option.
 
 ## What to know before you trust it
 
 - "First problem seen" is not the cause. The cause may not be in the logs.
 - The order between services depends on their clocks. If one clock is off by
   a second, the wrong service can come first.
-- A harmless warning early in a failed request counts as its first problem.
+- A harmless warning that is 2 or more times as common in failed requests still
+  counts as a first problem. So does a rare one that no successful request has.
+- A real warning is skipped if many requests recover from it. If it is in more
+  than half of the successful requests, it is always skipped. Check the list of
+  skipped warnings.
 - A failure that logs no error level and no status of 500 or more is not
   seen. A failed line without a request ID is counted, but not grouped.
 - Lines are joined only when the ID values are equal. If one service logs
@@ -106,7 +157,6 @@ top-level fields are used:
   not joined.
 - A time without a time zone cannot be read. Such lines are shown last and
   marked `no time`. runut says how many there are.
-- A level written as a number is not used. runut says so.
 - Two messages that differ in a name or a word are two groups.
 
 ## Limits
@@ -116,8 +166,8 @@ runut keeps at most 500,000 failed requests, 1,500,000 of their lines and
 reached, the output says what is incomplete.
 
 On 192 MiB of generated logs (1.4 million lines, 12 cores, files already in
-the page cache) it took 0.56 s and 35 MB of memory. A test that went over the
-limits, with 600,000 failed requests in 574 MB, peaked at 191 MB.
+the page cache) it took 0.55 s and 28 MB of memory. A test that went over the
+limits, with 500,000 failed requests in 394 MB, peaked at 285 MB.
 
 Files are only read, never changed. Standard input is copied to a temp file
 that only you can open, because runut reads everything twice. The file has no
