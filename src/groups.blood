@@ -191,7 +191,11 @@ pub struct Example {
     pub before: u64,
     pub after: u64,
     pub lost: u64,
+    // Another service with a problem so soon after the first one that clocks could turn them around.
+    pub close_service: Option<str>,
 }
+
+priv const CLOCK_GAP_NS: i64 = 100_000_000
 
 pub fn keep_examples(mut st: State, groups: [Group]) {
     let wanted: Vec<bool> = Vec.filled(st.first.len(), false)
@@ -212,10 +216,19 @@ pub fn example_of(input: Input, mut st: State, g: Group) -> Example needs { std.
     let from = if end - lo <= ROWS_MAX || mark - lo <= ROWS_BEFORE { lo } else { std.num.min(mark - ROWS_BEFORE, end - ROWS_MAX) }
     let to = std.num.min(end, from + ROWS_MAX)
     let total = st.counts[id.to_u64()]
-    let out = Example { id: st.shown_id(id), rows: [], total, before: from - lo, after: end - to, lost: total - (end - lo) }
+    let out = Example { id: st.shown_id(id), rows: [], total, before: from - lo, after: end - to, lost: total - (end - lo), close_service: .None }
     for i in from..to {
         let hit = st.hits[i]
         if read_row(input, mut st, hit)? is .Some(row) { out.rows.push(row) }
+    }
+    for i in mark + 1..end {
+        let hit = st.hits[i]
+        if !hit.timed || hit.ns - g.example.ns >= CLOCK_GAP_NS { break }
+        if !hit.problem || st.judge.skips(hit) { continue }
+        if read_row(input, mut st, hit)? is .Some(row) && row.service != g.service {
+            out.close_service = .Some(row.service.clone())
+            break
+        }
     }
     move out
 }

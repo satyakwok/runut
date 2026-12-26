@@ -319,13 +319,31 @@ test "a file given twice is read once" {
     }
 }
 
-test "an order that depends on clocks is said once per group" {
+test "only a close problem in another service makes the order depend on clocks" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
-        for (ms, service, unsure) in [(99u64, "b", true), (100, "b", false), (5, "a", false)] {
-            std.sys.write_text("a.log", "{\"ts\":1767607200000,\"level\":\"error\",\"request_id\":\"r\",\"service\":\"a\",\"msg\":\"x\"}\n{\"ts\":${1767607200000 + ms},\"request_id\":\"r\",\"service\":\"${service}\",\"msg\":\"y\"}\n")?
-            assert go(["a.log"], Limits {})?.out.contains("  b logged the next line less than 100 ms later, so the order depends on their clocks\n") == unsure
+        for (ms, service, level, unsure) in [
+            (99u64, "b", "error", true), (99, "b", "warn", true), (100, "b", "error", false),
+            (5, "a", "error", false), (5, "b", "info", false),
+        ] {
+            // An info line comes first, so the problem does not have to be the next line.
+            let info = "{\"ts\":1767607200001,\"level\":\"info\",\"request_id\":\"r\",\"service\":\"c\",\"msg\":\"i\"}\n"
+            std.sys.write_text("a.log", "{\"ts\":1767607200000,\"level\":\"error\",\"request_id\":\"r\",\"service\":\"a\",\"msg\":\"x\"}\n${info}{\"ts\":${1767607200000 + ms},\"level\":\"${level}\",\"request_id\":\"r\",\"service\":\"${service}\",\"msg\":\"y\"}\n")?
+            assert go(["a.log"], Limits {})?.out.contains("  b logged a problem less than 100 ms later, so the order depends on their clocks\n") == unsure
             assert go(["--json", "a.log"], Limits {})?.out.contains("\"order_depends_on_clocks\":${unsure}")
         }
+    }
+}
+
+test "a skipped warning does not make the order depend on clocks" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let text = std.bytes.Bytes.new()
+        for i in 0..40u64 {
+            if i < 4 { text.push_str("{\"ts\":1767607200000,\"level\":\"error\",\"request_id\":\"${i}\",\"service\":\"a\",\"msg\":\"x\"}\n") }
+            text.push_str("{\"ts\":1767607200005,\"level\":\"warn\",\"request_id\":\"${i}\",\"service\":\"b\",\"msg\":\"old client\"}\n")
+        }
+        std.sys.write_text("a.log", text.to_str()?)?
+        assert go(["--json", "a.log"], Limits {})?.out.contains("\"order_depends_on_clocks\":false")
+        assert go(["--json", "--keep-warnings", "a.log"], Limits {})?.out.contains("\"order_depends_on_clocks\":true")
     }
 }
 

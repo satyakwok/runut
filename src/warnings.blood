@@ -31,6 +31,8 @@ pub struct Judge {
     priv failed: Vec<u64>,
     pub good: Vec<u64>,
     pub patterns: Vec<Pattern>,
+    // Per pattern. Empty when warnings were not compared.
+    priv common: Vec<bool>,
     priv places: std.SecureMap<str, u32>,
     pub patterns_lost: u64,
     pub pairs: Vec<Pair>,
@@ -42,7 +44,7 @@ pub struct Judge {
 
 pub fn Judge.new(key: std.crypto.SipKey, on: bool) -> Judge {
     Judge {
-        on, level: 0, seen: [], failed: [], good: [], patterns: [],
+        on, level: 0, seen: [], failed: [], good: [], patterns: [], common: [],
         places: std.SecureMap.with_key(key), patterns_lost: 0, pairs: [], warns: [], skipped: [], early: [],
         verdict: .Off,
     }
@@ -150,6 +152,8 @@ pub fn is_common(in_failed: u64, failed: u64, in_good: u64, good: u64) -> bool {
     in_good > 0 && (in_failed < MIN_FAILED || in_failed * good < TIMES * in_good * failed)
 }
 
+pub fn Judge.skips(j: Judge, h: Hit) -> bool { h.pattern != NO_PATTERN && j.common.len() > 0 && j.common[h.pattern.to_u64()] }
+
 pub fn choose_first(mut st: State) {
     let all = std.mem.take(mut st.first_any)
     let judged = st.judge.on && st.judge.good.len() >= MIN_GOOD
@@ -171,15 +175,14 @@ pub fn choose_first(mut st: State) {
     let before: Vec<u64> = Vec.filled(n, 0u64)
     for w in st.judge.warns { if w.pattern != NO_PATTERN { in_failed[w.pattern.to_u64()] += 1 } }
     for p in st.judge.pairs { if p.pattern != NO_PATTERN { in_good[p.pattern.to_u64()] += 1 } }
-    let skip: Vec<bool> = [is_common(in_failed[k], st.ids.len(), in_good[k], st.judge.good.len()) for k in 0..n]
+    st.judge.common = [is_common(in_failed[k], st.ids.len(), in_good[k], st.judge.good.len()) for k in 0..n]
     for w in st.judge.warns {
         let id = w.id.to_u64()
-        if w.pattern != NO_PATTERN && skip[w.pattern.to_u64()] { continue }
+        if st.judge.skips(w) { continue }
         if !st.first[id].problem || hit_order(w, st.first[id]) == .Less { st.first[id] = w }
     }
     for w in st.judge.warns {
-        if w.pattern == NO_PATTERN || !skip[w.pattern.to_u64()] { continue }
-        if hit_order(w, st.first[w.id.to_u64()]) == .Less {
+        if st.judge.skips(w) && hit_order(w, st.first[w.id.to_u64()]) == .Less {
             before[w.pattern.to_u64()] += 1
             st.judge.early.push(Early { id: w.id, pattern: w.pattern })
         }

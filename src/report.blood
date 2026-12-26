@@ -70,24 +70,11 @@ priv fn text_early(mut out: std.bytes.Bytes, g: Group, j: Judge, failed: u64) {
     if g.early.len() > EARLY_SHOWN { out.push_str("  ${plural(g.early.len() - EARLY_SHOWN, "more skipped warning")} before it\n") }
 }
 
-priv const CLOCK_GAP_NS: i64 = 100_000_000
-
-// The service of the next line, if clocks that differ a little could turn the order around.
-priv fn unsure_order(g: Group, e: Example) -> Option<str> {
-    for k in 1..e.rows.len() {
-        let a = e.rows[k - 1]
-        let b = e.rows[k]
-        if !is_first(g, a) { continue }
-        if a.service != b.service && a.hit.timed && b.hit.timed && b.hit.ns - a.hit.ns < CLOCK_GAP_NS { return .Some(b.service.clone()) }
-    }
-    .None
-}
-
 priv fn text_group(mut out: std.bytes.Bytes, g: Group, e: Example, j: Judge, failed: u64) {
     out.push_str("${plural(g.count, "failed request")}, first problem seen in ${g.service}:\n  ${g.message}\n")
     text_times(mut out, g)
     text_early(mut out, g, j, failed)
-    if unsure_order(g, e) is .Some(next) { out.push_str("  ${next} logged the next line less than 100 ms later, so the order depends on their clocks\n") }
+    if e.close_service is .Some(other) { out.push_str("  ${other} logged a problem less than 100 ms later, so the order depends on their clocks\n") }
     out.push_str("  example ${e.id}, ${plural(e.total, "line")}:\n")
     if e.before > 0 { out.push_str("      (${plural(e.before, "earlier line")} not shown)\n") }
     let wide: u64 = 0
@@ -172,7 +159,7 @@ priv fn json_group(mut out: std.bytes.Bytes, g: Group, e: Example, j: Judge, fai
                 }
             }
         }
-        w.field_bool("order_depends_on_clocks", unsure_order(g, e).is_some())
+        w.field_bool("order_depends_on_clocks", e.close_service.is_some())
         w.key("example")
         w.object() { mut w =>
             w.field_str("id", e.id)
