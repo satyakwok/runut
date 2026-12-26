@@ -1,6 +1,6 @@
 # runut
 
-Finds failed requests in JSON logs, groups them by the first problem seen,
+Finds failed requests in JSON or logfmt logs, groups them by the first problem seen,
 and shows one example timeline for each group. You do not give it a request
 ID or a healthy log to compare with. Without a request ID in the logs it can only
 group the failures.
@@ -31,7 +31,7 @@ $ runut gateway.log orders.log payments.log stock.log
 
 [...]
 
-4 files, 24,082 lines, 0 skipped (not a JSON object), 75 failed requests, 0 failed lines without an ID
+4 files, 24,082 lines, 0 skipped (not JSON or logfmt), 75 failed requests, 0 failed lines without an ID
 ```
 
 `>` marks the first problem seen. `[...]` stands for the other two groups: 25
@@ -69,8 +69,10 @@ runut [--id NAME] [--all] [--json] [--keep-warnings] [FILE...]
 
 ## What it reads
 
-One JSON object per line. Other lines are skipped and counted. These fields
-are used, at the top level except for `res.statusCode`:
+One JSON object or one logfmt entry per line, also mixed in one file. A line is
+logfmt if every word in it is `key=value`, with at least two of them. Other
+lines are skipped and counted. These fields are used, at the top level except
+for `res.statusCode`:
 
 | What | Field names, the first one found is used |
 |---|---|

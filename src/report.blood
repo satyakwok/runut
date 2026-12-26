@@ -311,6 +311,6 @@ pub fn print_report(input: Input, mut st: State, grouped: Grouped, fields: Vec<s
     text_skipped(mut out, st.judge, requests, options.all)
     for n in notes { out.push_str(if n.starts_with("WARNING") { "${n}\n" } else { "Note: ${n}\n" }) }
     let more = if st.ids_lost > 0 { "at least " } else { "" }
-    out.push_str("${plural(input.sources.len(), "file")}, ${plural(t.lines, "line")}, ${commas(t.skipped)} skipped (not a JSON object), ${more}${plural(requests, "failed request")}, ${plural(t.no_id, "failed line")} without an ID\n")
+    out.push_str("${plural(input.sources.len(), "file")}, ${plural(t.lines, "line")}, ${commas(t.skipped)} skipped (not JSON or logfmt), ${more}${plural(requests, "failed request")}, ${plural(t.no_id, "failed line")} without an ID\n")
     put(mut out)?
 }

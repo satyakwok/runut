@@ -1,0 +1,2 @@
+time=2026-12-27T01:59:02.311+07:00 level=WARN msg="db timeout" request_id=a1 ms=3000
+time=2026-12-27T01:59:02.311+07:00 level=ERROR msg="payment \"x\" failed" request_id=a1 status=500

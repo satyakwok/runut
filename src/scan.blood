@@ -395,9 +395,16 @@ pub fn fields_seen(input: Input, block: u64, max: u64) -> Vec<str> needs { std.s
             let start = at
             let end = std.bytes.next_line(data, mut at)
             if read_line(data[start..end], "").is_none() { continue }
-            let c = std.json.Cursor.new(data[start..end])
-            while (c.next_field() ?? .None) is .Some(f) {
-                let name = clean(unescape(f.key_raw), 60)
+            let found: Vec<str> = []
+            if is_json(data[start..end]) {
+                let c = std.json.Cursor.new(data[start..end])
+                while (c.next_field() ?? .None) is .Some(f) { found.push(unescape(f.key_raw)) }
+            } else {
+                let pos = start
+                while next_pair(data[0..end], mut pos) is .Some((key, _)) { found.push(std.text.from_utf8_lossy(key)) }
+            }
+            for raw in found {
+                let name = clean(raw, 60)
                 if !name.is_empty() && !names.contains(name) && names.len() < max { names.push(name) }
             }
         }

@@ -2,8 +2,8 @@ namespace runut
 
 pub const HELP: str = "usage: runut [--id NAME] [--all] [--json] [--keep-warnings] [FILE...]
 
-Finds failed requests in JSON logs (one object per line), groups them by the
-first problem seen, and shows one example timeline for each group.
+Finds failed requests in JSON or logfmt logs, groups them by the first problem
+seen, and shows one example timeline for each group.
 With no FILE, or when FILE is -, it reads standard input.
 
 A warning that is about as common in requests that did not fail is not used

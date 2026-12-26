@@ -56,7 +56,9 @@ priv fn slot_of(key: [u8], id_name: str) -> (Slot, u64) {
             else if std.bytes.eq(key, "@timestamp") { (.Time, 3) }
             else if std.bytes.eq(key, "statusCode") { (.Status, 1) }
             else { (.Other, 0) },
-        14 => if std.bytes.eq(key, "correlation_id") { (.Id, 4) } else { (.Other, 0) },
+        14 => if std.bytes.eq(key, "correlation_id") { (.Id, 4) }
+            else if std.bytes.eq(key, "res.statusCode") { (.Status, 2) }
+            else { (.Other, 0) },
         _ => (.Other, 0),
     }
     if !id_name.is_empty() && found.0 == Slot.Id { return (.Other, 0) }
@@ -136,22 +138,64 @@ priv fn status_of(raw: [u8]) -> u64 {
     n
 }
 
+pub fn is_json(src: [u8]) -> bool { std.bytes.starts_with(std.bytes.trim_ascii_start(src), "{") }
+
 pub fn read_line(src: [u8], id_name: str) -> Option<Line> {
+    if !is_json(src) { return read_logfmt(src, id_name) }
     try { .Some(read_object(src, id_name)?) } catch { std.json.Bad { .. } => .None }
+}
+
+// Where each field was found, as an index in its list of names. A lower one wins.
+@derive(Copy)
+priv struct Ranks { when: u64 = NO_RANK, level: u64 = NO_RANK, message: u64 = NO_RANK, status: u64 = NO_RANK }
+
+priv fn empty_line(src: [u8]) -> Line {
+    let none: [u8] = src[0..0]
+    Line {
+        id: .None, id_rank: NO_RANK, when: .Missing, level: .Missing, level_text: none,
+        status: 0, service: .None, message: .None, pid: none,
+    }
+}
+
+priv fn set_field(mut line: Line, mut ranks: Ranks, slot: Slot, rank: u64, raw: [u8], is_text: bool) {
+    match slot {
+        .Id => if raw.len > 0 && rank < line.id_rank {
+            line.id = .Some(raw)
+            line.id_rank = rank
+        },
+        .Time => {
+            let when = if is_text { text_time(raw) } else { unix_time(raw) }
+            if when is .At {
+                if rank < ranks.when {
+                    line.when = when
+                    ranks.when = rank
+                }
+            } else if ranks.when == NO_RANK { line.when = .Unreadable }
+        },
+        .Level => if rank < ranks.level {
+            line.level = if is_text { level_of(raw) } else { level_number(raw) }
+            line.level_text = raw
+            ranks.level = rank
+        },
+        .Message => if is_text && rank < ranks.message {
+            line.message = .Some(raw)
+            ranks.message = rank
+        },
+        .Service => if is_text && raw.len > 0 { line.service = .Some(raw) },
+        .Status => if rank < ranks.status && status_of(raw) > 0 {
+            line.status = status_of(raw)
+            ranks.status = rank
+        },
+        .Pid => line.pid = raw,
+        .Response | .Other => (),
+    }
 }
 
 priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
     let p = std.json.Pull.new(src)
     p.enter_object()?
-    let none: [u8] = src[0..0]
-    let line = Line {
-        id: .None, id_rank: NO_RANK, when: .Missing, level: .Missing, level_text: none,
-        status: 0, service: .None, message: .None, pid: none,
-    }
-    let when_rank = NO_RANK
-    let level_rank = NO_RANK
-    let message_rank = NO_RANK
-    let status_rank = NO_RANK
+    let line = empty_line(src)
+    let ranks = Ranks {}
     while p.next_field_key()? is .Some(key) {
         let (slot, rank) = slot_of(key, id_name)
         if slot == Slot.Other {
@@ -159,61 +203,60 @@ priv fn read_object(src: [u8], id_name: str) -> Line fails { std.json.Bad } {
             continue
         }
         let kind = p.peek_kind()?
-        if slot == Slot.Response && kind is .Object {
-            let from = p.offset()
-            p.skip_value()?
-            if status_rank > rank && std.json.Cursor.new(src[from..p.offset()]).get_field("statusCode")? is .Some(code) {
-                let found = status_of(code.raw()?)
-                if found > 0 {
-                    line.status = found
-                    status_rank = rank
-                }
-            }
-            continue
-        }
-        let is_text = kind is .Str
-        if !is_text && !(kind is .Number) {
-            p.skip_value()?
-            continue
-        }
         // Slices of `src`, because the parser's own views end with the parser.
         let from = p.offset()
         p.skip_value()?
-        let raw = if is_text { src[from + 1..p.offset() - 1] } else { src[from..p.offset()] }
-        match slot {
-            .Id => if raw.len > 0 && rank < line.id_rank {
-                line.id = .Some(raw)
-                line.id_rank = rank
-            },
-            .Time => {
-                let when = if is_text { text_time(raw) } else { unix_time(raw) }
-                if when is .At {
-                    if rank < when_rank {
-                        line.when = when
-                        when_rank = rank
-                    }
-                } else if when_rank == NO_RANK { line.when = .Unreadable }
-            },
-            .Level => if rank < level_rank {
-                line.level = if is_text { level_of(raw) } else { level_number(raw) }
-                line.level_text = raw
-                level_rank = rank
-            },
-            .Message => if is_text && rank < message_rank {
-                line.message = .Some(raw)
-                message_rank = rank
-            },
-            .Service => if is_text && raw.len > 0 { line.service = .Some(raw) },
-            .Status => if rank < status_rank && status_of(raw) > 0 {
-                line.status = status_of(raw)
-                status_rank = rank
-            },
-            .Pid => line.pid = raw,
-            .Response | .Other => (),
+        let raw = src[from..p.offset()]
+        if kind is .Str { set_field(mut line, mut ranks, slot, rank, raw[1..raw.len - 1], true) }
+        else if kind is .Number { set_field(mut line, mut ranks, slot, rank, raw, false) }
+        else if slot == Slot.Response && kind is .Object {
+            if std.json.Cursor.new(raw).get_field("statusCode")? is .Some(code) {
+                let found = status_of(code.raw()?)
+                if found > 0 && rank < ranks.status {
+                    line.status = found
+                    ranks.status = rank
+                }
+            }
         }
     }
     if !p.at_end() { fail std.json.Bad { at: p.offset(), expected: "end of line", found: .Missing } }
     line
+}
+
+// The next key=value, or none at the end and where the text is not logfmt.
+pub fn next_pair(src: [u8], mut at: u64) -> Option<([u8], [u8])> from { src } {
+    while at < src.len && src[at] == ' ' { at += 1 }
+    let key = at
+    while at < src.len && src[at] > ' ' && src[at] != '=' && src[at] != '"' { at += 1 }
+    if at == key || at == src.len || src[at] != '=' { return .None }
+    let name = src[key..at]
+    at += 1
+    if at < src.len && src[at] == '"' {
+        let from = at + 1
+        at = from
+        while at < src.len && src[at] != '"' { at += if src[at] == '\\' { 2 } else { 1 } }
+        if at >= src.len || (at + 1 < src.len && src[at + 1] != ' ') { return .None }
+        at += 1
+        return .Some((name, src[from..at - 1]))
+    }
+    let from = at
+    at = std.bytes.find_byte(src, at, src.len, ' ')
+    .Some((name, src[from..at]))
+}
+
+// Every word has to be key=value, with two or more, so normal text is not taken for logfmt.
+priv fn read_logfmt(line_text: [u8], id_name: str) -> Option<Line> {
+    let src = std.bytes.trim_ascii_end(line_text)
+    let line = empty_line(src)
+    let ranks = Ranks {}
+    let at: u64 = 0
+    let pairs: u64 = 0
+    while next_pair(src, mut at) is .Some((key, value)) {
+        let (slot, rank) = slot_of(key, id_name)
+        set_field(mut line, mut ranks, slot, rank, value, true)
+        pairs += 1
+    }
+    if at < src.len || pairs < 2 { .None } else { .Some(line) }
 }
 
 pub fn Line.failed(l: Line) -> bool { l.level == Level.Error || l.level == Level.Fatal || l.status >= 500 }
@@ -234,4 +277,5 @@ pub fn counter_id(raw: [u8]) -> bool {
     for c in raw[i..raw.len] { if !std.text.is_ascii_digit(c) { break false } } else { true }
 }
 
-pub fn unescape(raw: [u8]) -> str { std.json.key_str(raw) ?? "" }
+// Go also writes \x1b, which JSON does not have. Then the text stays escaped.
+pub fn unescape(raw: [u8]) -> str { std.json.key_str(raw) ?? std.text.from_utf8_lossy(raw) }

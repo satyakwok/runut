@@ -31,6 +31,24 @@ test "structlog, winston and slog" {
     }
 }
 
+test "logfmt from slog" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let out = on(["slog-text.log"])?
+        assert groups_in(out)? == ["1 slog-text.log db timeout"]
+        assert out.contains("\"time\":\"2026-12-26T18:59:02.311Z\"") && out.contains("payment \\\"x\\\" failed") && out.contains("\"status\":500")
+    }
+}
+
+test "normal text is not logfmt" {
+    for text in ["retry count=5", "count=5", "count=5 then stop", "a=1 b=\"open", "a=1 b=\"x\"y", "=1 b=2", "GET /?a=1 b=2"] {
+        assert read_line(text, "").is_none()
+    }
+    let .Some(l) = read_line("lvl=warn msg= url=/?a=1 traceId=\"a b\"\r", "") else { assert false; return }
+    assert l.problem() && unescape(l.id ?? b"") == "a b" && unescape(l.message ?? b"x") == ""
+    let .Some(x) = read_line("level=error msg=\"a\\x1b[31m\"", "") else { assert false; return }
+    assert unescape(x.message ?? b"") == "a\\x1b[31m"
+}
+
 test "counter IDs are never joined between files or processes" {
     provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         // One file, but the process started twice.
