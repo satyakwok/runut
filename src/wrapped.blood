@@ -1,0 +1,83 @@
+namespace runut
+
+// Docker's files on disk and `journalctl -o json` have the log line as text inside an object of their own:
+// {"log":"{\"level\":...}\n","stream":"stdout","time":"..."} or {"MESSAGE":"...","__REALTIME_TIMESTAMP":"..."}
+
+// Only a look at the start, so other lines cost nothing. journald writes its fields in any order, but the
+// names are always in capitals.
+priv fn may_wrap(src: [u8]) -> bool {
+    std.bytes.starts_with(src, "{\"log\"") || (src.len > 3 && src[0] == '{' && src[1] == '"' && is_capital(src[2]) && is_capital(src[3]))
+}
+
+priv fn is_capital(c: u8) -> bool { std.text.is_ascii_upper(c) || c == '_' }
+
+@derive(Copy, Eq)
+priv enum Part { Other, Text, Stream, Time, Micros }
+
+priv fn part_of(key: [u8]) -> Part {
+    if std.bytes.eq(key, "log") || std.bytes.eq(key, "MESSAGE") { .Text }
+    else if std.bytes.eq(key, "stream") { .Stream }
+    else if std.bytes.eq(key, "time") { .Time }
+    else if std.bytes.eq(key, "__REALTIME_TIMESTAMP") { .Micros }
+    else { .Other }
+}
+
+// Puts the line inside into `out` and gives the time around it, or none when nothing is wrapped.
+priv fn unwrap(src: [u8], mut out: std.bytes.Bytes) -> Option<When> fails { std.json.Bad } {
+    let p = std.json.Pull.new(src)
+    p.enter_object()?
+    let text: Option<[u8]> = .None
+    let when = When.Missing
+    let docker = false
+    let journal = false
+    while p.next_field_key()? is .Some(key) {
+        let part = part_of(key)
+        let from = p.offset()
+        p.skip_value()?
+        let raw = src[from..p.offset()]
+        let inner = if raw[0] == '"' { raw[1..raw.len - 1] } else { raw[0..0] }
+        match part {
+            .Text => text = .Some(inner),
+            .Stream => docker = std.bytes.eq(inner, "stdout") || std.bytes.eq(inner, "stderr"),
+            .Time => when = text_time(inner),
+            .Micros => {
+                journal = true
+                when = micros_time(inner)
+            },
+            .Other => (),
+        }
+    }
+    let .Some(raw) = text else { return .None }
+    if !journal && !(docker && when is .At) { return .None }
+    out.clear()
+    // journald writes text that is not UTF-8 as a list of numbers. That stays empty and is skipped.
+    out.push_str(std.json.key_str(raw)?)
+    .Some(when)
+}
+
+priv fn micros_time(raw: [u8]) -> When {
+    let n = std.num.parse_u64(std.text.from_utf8_lossy(raw)) ?? return .Unreadable
+    if n > std.i64.MAX.to_u64() / 1000 { .Unreadable } else { .At { ns: n.to_i64() * 1000 } }
+}
+
+/// What own_line took a line out of.
+pub struct Wrapper { priv text: std.bytes.Bytes, priv when: When }
+
+pub fn Wrapper.new() -> Wrapper { Wrapper { text: std.bytes.Bytes.new(), when: .Missing } }
+
+/// The line that the service wrote, without what Docker or journald put around it.
+@inline
+pub fn own_line(src: [u8], mut w: Wrapper) -> [u8] from { src, w } {
+    w.when = .Missing
+    if may_wrap(src) { opened(src, mut w) } else { src }
+}
+
+priv fn opened(src: [u8], mut w: Wrapper) -> [u8] from { src, w } {
+    let .Some(when) = unwrap(src, mut w.text) ?? .None else { return src }
+    w.when = when
+    w.text.view_of()
+}
+
+/// A line without a time gets the one that was around it.
+@inline
+pub fn Line.add_time(mut line: Line, w: Wrapper) { if line.when == When.Missing { line.when = w.when } }

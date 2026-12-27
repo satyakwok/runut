@@ -105,6 +105,70 @@ test "color codes in the prefix" {
     }
 }
 
+test "a log line inside the JSON of Docker or journald" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let docker = on(["docker.log"])?
+        assert groups_in(docker)? == ["1 docker.log db pool empty"]
+        // The line that is not JSON inside is skipped like any other text.
+        assert summary(docker, "skipped")? == 1 && docker.contains("\"message\":\"charge failed\"")
+        let journal = on(["journal-json.log"])?
+        assert groups_in(journal)? == ["1 journal-json.log db pool empty"]
+        assert summary(journal, "skipped")? == 2 && journal.contains("GET /pay \\\"x\\\"") && !journal.contains("no time")
+    }
+}
+
+priv fn unwrapped(text: str, mut w: Wrapper) -> Option<Line> from { text, w } {
+    let .Some(line) = read_line(own_line(text, mut w), "") else { return .None }
+    line.add_time(w)
+    .Some(line)
+}
+
+test "what is wrapped and what is not" {
+    let w = Wrapper.new()
+    let out = "\"stream\":\"stdout\",\"time\":\"2026-01-05T10:00:00.25Z\"}"
+    let want = When.At { ns: 1_767_607_200_250_000_000 }
+    for text in [
+        "{\"log\":\"{\\\"level\\\":\\\"error\\\",\\\"request_id\\\":\\\"7\\\"}\\n\",${out}",
+        "{\"log\":\"level=error request_id=7\\n\",\"attrs\":{\"tag\":\"x\"},${out}",
+        r#"{"_PID":"1","MESSAGE":"level=error request_id=7","__REALTIME_TIMESTAMP":"1767607200250000"}"#,
+        r#"{"__REALTIME_TIMESTAMP":"1767607200250000","MESSAGE":"{\"level\":\"error\",\"request_id\":\"7\"}"}"#,
+    ] {
+        let .Some(l) = unwrapped(text, mut w) else { assert false; return }
+        assert l.failed() && unescape(l.id ?? b"") == "7" && l.when == want
+    }
+    // The time inside wins.
+    let .Some(t) = unwrapped("{\"log\":\"level=error time=2026-01-05T10:00:00.25Z\",\"stream\":\"stderr\",\"time\":\"2026-02-05T10:00:00Z\"}", mut w) else { assert false; return }
+    assert t.when == want
+    // The text inside cannot be read, so the line cannot.
+    for text in [
+        "{\"log\":\"ERROR failed\\n\",${out}", "{\"log\":\"{\\\"level\\\":\\\"err\",${out}", "{\"log\":\"\\n\",${out}",
+        r#"{"MESSAGE":[98,255],"__REALTIME_TIMESTAMP":"1"}"#, r#"{"MESSAGE":null,"__REALTIME_TIMESTAMP":"1"}"#,
+    ] { assert unwrapped(text, mut w).is_none() }
+    // Somebody's own field with the same name.
+    for text in [
+        r#"{"log":"text","level":"error"}"#, r#"{"log":"text","level":"error","time":"2026-01-05T10:00:00Z"}"#,
+        r#"{"log":{"level":"error"},"stream":"stdout","time":"now"}"#, r#"{"MESSAGE":"text","level":"error"}"#, r#"{"LEVEL":"x","level":"error"}"#,
+    ] {
+        let .Some(l) = unwrapped(text, mut w) else { assert false; return }
+        assert l.failed()
+    }
+    for text in ["{\"log\"", "{\"log\":", "{\"MESSAGE\":\"x", "{\"AB", "{\"_"] { assert unwrapped(text, mut w).is_none() }
+}
+
+test "wrapped text and empty lines count like the line inside" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let out = "\"stream\":\"stdout\",\"time\":\"2026-01-05T10:00:00Z\"}\n"
+        let good = "{\"log\":\"level=info request_id=a\\n\",${out}"
+        std.sys.write_text("a.log", "${good}{\"log\":\"\\n\",${out}{\"log\":\"\\n\",${out}")?
+        assert go(["a.log"], Limits {})?.out.starts_with("No failed requests found.\n")
+        std.sys.write_text("a.log", "${good}{\"log\":\"ERROR a\\n\",${out}{\"log\":\"ERROR b\\n\",${out}")?
+        assert go(["a.log"], Limits {})?.out.starts_with("Cannot tell if requests failed: runut could not read 2 of 3 lines in a.log.\n")
+        // The fields inside are the ones to pick from.
+        std.sys.write_text("a.log", "{\"log\":\"level=error job=7\\n\",${out}")?
+        assert go(["a.log"], Limits {})?.out.contains("Fields seen: level, job. ")
+    }
+}
+
 test "normal text with a brace is not a log line" {
     let json = "{\"level\":\"error\",\"time\":1767607200}"
     for start in [

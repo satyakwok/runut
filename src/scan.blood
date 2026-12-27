@@ -143,6 +143,7 @@ priv fn hit_of(line: Line, start: u64, end: u64, number: u64) -> Hit {
 priv fn find_failed(data: [u8], id_name: str, fallback: str, key: std.crypto.SipKey, max: u64, look: Look) -> Found {
     let t = Totals {}
     let buf = std.bytes.Bytes.new()
+    let w = Wrapper.new()
     let seen: Vec<u64> = []
     let failed: Vec<u64> = []
     let ids: Vec<Vec<u8>> = []
@@ -152,11 +153,13 @@ priv fn find_failed(data: [u8], id_name: str, fallback: str, key: std.crypto.Sip
         let start = at
         let end = std.bytes.next_line(data, mut at)
         t.lines += 1
-        let .Some(line) = read_line(data[start..end], id_name) else {
+        let text = own_line(data[start..end], mut w)
+        let .Some(line) = read_line(text, id_name) else {
             t.skipped += 1
-            if std.bytes.trim_ascii(data[start..end]).len == 0 { t.blank += 1 }
+            if std.bytes.trim_ascii(text).len == 0 { t.blank += 1 }
             continue
         }
+        line.add_time(w)
         if line.known() { t.known += 1 }
         match line.when {
             .Missing => t.no_time += 1,
@@ -202,13 +205,15 @@ priv fn find_failed(data: [u8], id_name: str, fallback: str, key: std.crypto.Sip
 priv fn find_hits(data: [u8], id_name: str, ids: std.SecureMap<Vec<u8>, ()>, good: [u64], fallback: str, key: std.crypto.SipKey, look: Look) -> Hits {
     let out = Hits { lines: 0, hits: [], patterns: [], pairs: [] }
     let buf = std.bytes.Bytes.new()
+    let w = Wrapper.new()
     let known: std.SecureMap<str, u32> = std.SecureMap.with_key(key)
     let at: u64 = 0
     while at < data.len {
         let start = at
         let end = std.bytes.next_line(data, mut at)
         out.lines += 1
-        let .Some(line) = read_line(data[start..end], id_name) else { continue }
+        let .Some(line) = read_line(own_line(data[start..end], mut w), id_name) else { continue }
+        line.add_time(w)
         let .Some(raw) = line.id else { continue }
         if raw.len > ID_MAX { continue }
         let id = id_key(line, raw, look.file, mut buf)
@@ -407,6 +412,7 @@ pub fn scan(input: Input, mut st: State) needs { std.sys.Fs, std.tasks.Tasks } f
 pub fn fields_seen(input: Input, block: u64, max: u64) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
     let names: Vec<str> = []
     let buf = std.bytes.Bytes.new()
+    let w = Wrapper.new()
     for k in 0..input.sources.len() {
         let fd = open_source(input, k)?
         defer close_source(move fd)
@@ -417,8 +423,9 @@ pub fn fields_seen(input: Input, block: u64, max: u64) -> Vec<str> needs { std.s
         while at < data.len && names.len() < max {
             let start = at
             let end = std.bytes.next_line(data, mut at)
-            if read_line(data[start..end], "").is_none() { continue }
-            let text = without_prefix(data[start..end])
+            let whole = own_line(data[start..end], mut w)
+            if read_line(whole, "").is_none() { continue }
+            let text = without_prefix(whole)
             let found: Vec<str> = []
             if is_json(text) {
                 let c = std.json.Cursor.new(text)
