@@ -50,8 +50,8 @@ On arm64, change `x86_64` in the first line to `arm64`. On macOS,
 [build from source](#build-from-source).
 
 ```sh
-name=runut-0.2.0-linux-x86_64
-url=https://github.com/satyakwok/runut/releases/download/v0.2.0
+name=runut-0.3.0-linux-x86_64
+url=https://github.com/satyakwok/runut/releases/download/v0.3.0
 curl -fL -O "$url/$name.tar.gz" -O "$url/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
 tar -xzf "$name.tar.gz"
@@ -85,6 +85,22 @@ runut --json *.log
 runut app.log app.log.1.gz
 cat app.log | runut
 ```
+
+From containers:
+
+```sh
+docker compose logs --no-color | runut
+docker logs api 2>&1 | runut
+kubectl logs deploy/api | runut
+```
+
+`docker compose logs` has the lines of all services, so runut can follow a
+request from one to the next. The service is the name before `|`. `docker logs`
+needs `2>&1`, or the lines a program wrote to standard error are missing, and
+those are often the errors.
+
+The files Docker keeps on disk (`*-json.log`) put each line inside another JSON
+object. runut cannot read those yet and says so.
 
 | Option | What it does |
 |---|---|

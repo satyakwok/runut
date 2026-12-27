@@ -1,6 +1,6 @@
 namespace runut
 
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.3.0"
 
 pub const HELP: str = "usage: runut [--id NAME] [--all] [--json] [--keep-warnings] [FILE...]
 
