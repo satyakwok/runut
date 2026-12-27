@@ -4,12 +4,29 @@ namespace runut
 @derive(Copy)
 priv struct Prefix { service: Option<[u8]>, when: When, rest: [u8], sure: bool }
 
-// The text up to a space, and what comes after the spaces.
+priv const ESC: u8 = 27
+
+// Where the text goes on after spaces and color codes, like ESC[36m or ESC[0;1m.
+priv fn skip_gap(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len {
+        if text[at] == ' ' {
+            at += 1
+            continue
+        }
+        if text[at] != ESC || at + 1 == text.len || text[at + 1] != '[' { break }
+        let end = at + 2
+        while end < text.len && (std.text.is_ascii_digit(text[end]) || text[end] == ';') { end += 1 }
+        if end == text.len || text[end] != 'm' { break }
+        at = end + 1
+    }
+    at
+}
+
+// The text up to a space or a color code, and what comes after them.
 priv fn split_word(text: [u8]) -> ([u8], [u8]) from { text } {
-    let end = std.bytes.find_byte(text, 0, text.len, ' ')
-    let next = end
-    while next < text.len && text[next] == ' ' { next += 1 }
-    (text[0..end], text[next..text.len])
+    let end = std.num.min(std.bytes.find_byte(text, 0, text.len, ' '), std.bytes.find_byte(text, 0, text.len, ESC))
+    (text[0..end], text[skip_gap(text, end)..text.len])
 }
 
 priv fn is_name(word: [u8]) -> bool {
@@ -83,12 +100,12 @@ priv fn prefix_of(text: [u8]) -> Prefix from { text } {
 
 // The JSON or logfmt in a line that read_line can read.
 pub fn without_prefix(src: [u8]) -> [u8] from { src } {
-    if is_json(src) || read_logfmt(src, "").is_some() { src } else { prefix_of(std.bytes.trim_ascii_start(src)).rest }
+    if is_json(src) || read_logfmt(src, "").is_some() { src } else { prefix_of(src[skip_gap(src, 0)..src.len]).rest }
 }
 
 // Only for a line that is not JSON or logfmt by itself.
 pub fn read_prefixed(src: [u8], id_name: str) -> Option<Line> fails { std.json.Bad } {
-    let prefix = prefix_of(std.bytes.trim_ascii_start(src))
+    let prefix = prefix_of(src[skip_gap(src, 0)..src.len])
     if prefix.rest.len == src.len { return .None }
     let found: Option<Line> = if is_json(prefix.rest) { .Some(read_object(prefix.rest, id_name)?) } else { read_logfmt(prefix.rest, id_name) }
     let .Some(line) = found else { return .None }
