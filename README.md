@@ -1,8 +1,8 @@
 # runut
 
-[![Verified on Blood 0.0.25](https://awesome-blood.pages.dev/badges/satyakwok/runut.svg)](https://awesome-blood.pages.dev/projects/satyakwok/runut)
-
 [![A folded log opens. A red line runs from the last error back to the first problem, a warning in payments: db pool empty, waited 480ms.](docs/runut.gif)](https://runut.satyakwok.dev)
+
+[![Verified on Blood 0.0.25](https://awesome-blood.pages.dev/badges/satyakwok/runut.svg)](https://awesome-blood.pages.dev/projects/satyakwok/runut)
 
 Finds failed requests in JSON or logfmt logs, groups them by the first problem
 seen, and shows one example timeline for each group. You do not give it a
@@ -52,8 +52,8 @@ On arm64, change `x86_64` in the first line to `arm64`. On macOS,
 [build from source](#build-from-source).
 
 ```sh
-name=runut-0.3.0-linux-x86_64
-url=https://github.com/satyakwok/runut/releases/download/v0.3.0
+name=runut-0.4.0-linux-x86_64
+url=https://github.com/satyakwok/runut/releases/download/v0.4.0
 curl -fL -O "$url/$name.tar.gz" -O "$url/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
 tar -xzf "$name.tar.gz"
@@ -101,7 +101,12 @@ request from one to the next. The service is the name before `|`. `docker logs`
 needs `2>&1`, or the lines a program wrote to standard error are missing, and
 those are often the errors.
 
-The files Docker keeps on disk (`*-json.log`) and `journalctl -o json` work too.
+The files Docker keeps on disk (`*-json.log`) work too, and so does the journal,
+with or without `-o json`:
+
+```sh
+journalctl -u api -o json | runut
+```
 
 | Option | What it does |
 |---|---|
