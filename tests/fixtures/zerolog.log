@@ -1,0 +1,4 @@
+{"level":"info","req_id":"4da6a3ce929d0e0e4701","time":"2026-12-27T10:00:00Z","message":"GET /ok"}
+{"level":"info","req_id":"4da6a3ce929d0e0e4702","time":"2026-12-27T10:00:01Z","message":"GET /pay"}
+{"level":"warn","req_id":"4da6a3ce929d0e0e4702","time":"2026-12-27T10:00:02Z","message":"db pool empty"}
+{"level":"error","req_id":"4da6a3ce929d0e0e4702","time":"2026-12-27T10:00:03Z","message":"charge failed"}

@@ -37,10 +37,8 @@ priv const ROWS_BEFORE: u64 = 8
 priv const NO_MESSAGE: str = "(no message)"
 
 priv fn text_of(raw: Option<[u8]>, fallback: str) -> str {
-    match raw {
-        .Some(r) => clean(unescape(r), 4096),
-        .None => fallback.clone(),
-    }
+    // Traefik writes "msg":"" on every line.
+    if raw is .Some(r) && r.len > 0 { clean(unescape(r), 4096) } else { fallback.clone() }
 }
 
 pub fn read_row(input: Input, mut st: State, hit: Hit) -> Option<Row> needs { std.sys.Fs } fails { Stop } {

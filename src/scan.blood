@@ -45,7 +45,7 @@ pub struct Totals {
     pub bad_time: u64 = 0,
     pub bad_level: u64 = 0,
     pub level_seen: str = "",
-    pub id_fields: [u64; 6] = [0; 6],
+    pub id_fields: [u64; 14] = [0; 14],
 }
 
 pub struct State {
@@ -266,7 +266,7 @@ priv fn add_totals(mut t: Totals, more: Totals) {
     t.bad_time += more.bad_time
     t.bad_level += more.bad_level
     if t.level_seen.is_empty() { t.level_seen = more.level_seen.clone() }
-    for i in 0..6u64 { t.id_fields[i] += more.id_fields[i] }
+    for i in 0..ID_NAMES.len() { t.id_fields[i] += more.id_fields[i] }
 }
 
 priv fn first_block(data: [u8], file: u64, fallback: str, at: u64, line: u64, mut st: State) -> u64 needs { std.tasks.Tasks } {

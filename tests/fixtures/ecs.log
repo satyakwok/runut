@@ -1,0 +1,4 @@
+{"@timestamp":"2026-12-27T10:00:00.000Z","log.level":"info","message":"GET /ok","ecs.version":"1.6.0","service.name":"api","trace.id":"4bf92f3577b34da6a3ce929d0e0e4701","span.id":"00f067aa0ba902b0"}
+{"@timestamp":"2026-12-27T10:00:01.000Z","log.level":"info","message":"GET /pay","ecs.version":"1.6.0","service.name":"api","trace.id":"4bf92f3577b34da6a3ce929d0e0e4702","span.id":"00f067aa0ba902b1"}
+{"@timestamp":"2026-12-27T10:00:02.000Z","log.level":"warn","message":"db pool empty","ecs.version":"1.6.0","service.name":"api","trace.id":"4bf92f3577b34da6a3ce929d0e0e4702","span.id":"00f067aa0ba902b2"}
+{"@timestamp":"2026-12-27T10:00:03.000Z","log.level":"error","message":"charge failed","ecs.version":"1.6.0","service.name":"api","trace.id":"4bf92f3577b34da6a3ce929d0e0e4702","span.id":"00f067aa0ba902b3"}

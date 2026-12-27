@@ -39,6 +39,24 @@ test "logfmt from slog" {
     }
 }
 
+test "other field names" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        for (name, service) in [
+            ("ecs.log", "api"), ("ecs-nested.log", "api"), ("otel.log", "api"), ("serilog.log", "serilog.log"),
+            ("google.log", "google.log"), ("logback.log", "logback.log"), ("pino-http.log", "pino-http.log"),
+            ("zerolog.log", "zerolog.log"), ("x-request-id.log", "x-request-id.log"),
+        ] {
+            let out = on([name.clone()])?
+            assert groups_in(out)? == ["1 ${service} db pool empty"]
+            assert !out.contains("no time") && !out.contains("does not know") && !out.contains("cannot_tell")
+        }
+        // An access log has only the status.
+        assert groups_in(on(["traefik.log"])?)? == ["1 traefik.log (no message)"]
+        // The same trace in four formats is one request.
+        assert groups_in(on(["ecs.log", "otel.log", "google.log", "traefik.log"])?)? == ["1 traefik.log (no message)"]
+    }
+}
+
 test "normal text is not logfmt" {
     for text in ["retry count=5", "count=5", "count=5 then stop", "a=1 b=\"open", "a=1 b=\"x\"y", "=1 b=2", "GET /?a=1 b=2"] {
         assert read_line(text, "").is_none()

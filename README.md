@@ -115,14 +115,42 @@ service, `.gz` at the end is left out.
 
 | What | Field names, the first one found is used |
 |---|---|
-| time | `time`, `ts`, `timestamp`, `@timestamp`: RFC 3339, or Unix seconds or milliseconds |
-| level | `level`, `severity`, `lvl`, in any case |
-| message | `msg`, `message`, `event` |
-| service | `service`, or else the file name |
-| status | `status`, `statusCode`, `res.statusCode` |
-| request ID | `request_id`, `requestId`, `trace_id`, `traceId`, `correlation_id`, `reqId` |
+| time | `time`, `ts`, `timestamp`, `@timestamp`, `@t`, `Timestamp`: RFC 3339, or Unix seconds or milliseconds |
+| level | `level`, `severity`, `lvl`, `log.level`, `SeverityText`, `@l`, in any case |
+| message | `msg`, `message`, `event`, `Body`, `@m`, `@mt` |
+| service | `service`, `service.name`, or else the file name |
+| status | `status`, `statusCode`, `res.statusCode`, `StatusCode`, `DownstreamStatus`, `http.response.status_code`, `httpRequest.status` |
+| request ID | the list below |
 
-Levels can be words or the numbers of pino.
+A line can have more than one ID. The first name in this list is used:
+
+1. `request_id`
+2. `requestId`
+3. `trace_id`
+4. `traceId`
+5. `correlation_id`
+6. `reqId`
+7. `RequestId`
+8. `req_id`
+9. `x-request-id`, in any case
+10. `req.id`
+11. `TraceId`
+12. `trace.id`
+13. `@tr`
+14. `logging.googleapis.com/trace`, only the part after the last `/`
+
+All of them but `req.id` and `trace.id` also work inside `mdc`. A span ID or a
+user ID is never used. `--id NAME` replaces the list.
+
+A name with a dot is the same as an object: `"log.level":"error"` or
+`"log":{"level":"error"}`. That works for `--id` too, like `--id ctx.job`.
+
+These names cover ECS, the OpenTelemetry log fields, the compact JSON of
+Serilog, Google Cloud, Traefik access logs, pino-http and logback. OTLP files,
+which start with `resourceLogs`, are not read.
+
+Levels can be words, also like `Information`, `err` or `panic`, or the numbers
+of pino.
 
 ## How it works
 

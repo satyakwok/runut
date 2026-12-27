@@ -1,0 +1,2 @@
+{"DownstreamStatus":200,"Duration":1200000,"OriginStatus":200,"RequestMethod":"GET","RequestPath":"/ok","ServiceName":"api@docker","SpanId":"00f067aa0ba902b0","TraceId":"4bf92f3577b34da6a3ce929d0e0e4701","level":"info","msg":"","time":"2026-12-27T10:00:00Z"}
+{"DownstreamStatus":502,"Duration":1200000,"OriginStatus":502,"RequestMethod":"GET","RequestPath":"/pay","ServiceName":"api@docker","SpanId":"00f067aa0ba902b1","TraceId":"4bf92f3577b34da6a3ce929d0e0e4702","level":"info","msg":"","time":"2026-12-27T10:00:01Z"}
