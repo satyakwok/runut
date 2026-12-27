@@ -47,7 +47,8 @@ pub fn read_row(input: Input, mut st: State, hit: Hit) -> Option<Row> needs { st
     defer close_source(move fd)
     let buf = std.bytes.Bytes.new()
     let _ = read_source(input, file, fd, hit.at, hit.len.to_u64(), mut buf)?
-    let .Some(line) = read_line(buf.view_of(), st.id_name) else {
+    let w = Wrapper.new()
+    let .Some(line) = read_line(own_line(buf.view_of(), mut w), st.id_name) else {
         st.changed = true
         return .None
     }
@@ -132,7 +133,8 @@ pub fn group_requests(input: Input, mut st: State) -> Grouped needs { std.sys.Fs
             let id_name: view str = st.id_name
             let fallback: view str = input.sources[file].service
             let labels = std.tasks.par_map(cuts.view_of(), |c: Cut| -> Option<Label> {
-                if read_line(data[c.from..c.to], id_name) is .Some(line) { .Some(line_label(line, fallback)) } else { .None }
+                let w = Wrapper.new()
+                if read_line(own_line(data[c.from..c.to], mut w), id_name) is .Some(line) { .Some(line_label(line, fallback)) } else { .None }
             })
             let k: u64 = 0
             for found in move labels {

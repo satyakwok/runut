@@ -99,8 +99,7 @@ request from one to the next. The service is the name before `|`. `docker logs`
 needs `2>&1`, or the lines a program wrote to standard error are missing, and
 those are often the errors.
 
-The files Docker keeps on disk (`*-json.log`) put each line inside another JSON
-object. runut cannot read those yet and says so.
+The files Docker keeps on disk (`*-json.log`) and `journalctl -o json` work too.
 
 | Option | What it does |
 |---|---|
@@ -142,6 +141,11 @@ the one before it, if that has a time zone. Color codes in that text are fine.
 Other text before a line is not taken off, so normal text with a brace in it is
 still skipped. For stern, the pod name has to end like the ones Kubernetes
 makes. Long lines that Kubernetes cut into parts are skipped.
+
+Docker's files on disk and `journalctl -o json` put each line as text inside
+another JSON object. runut reads the line inside. If that has no time, it uses
+the one around it. Docker cuts lines longer than 16 KB into parts, and those are
+skipped.
 
 The same logs as gzip files work too, for example from log rotation. runut
 looks at the first bytes, not at the name. When the file name is used as the

@@ -207,7 +207,7 @@ priv fn unix_time(raw: [u8]) -> When {
     .At { ns }
 }
 
-priv fn text_time(raw: [u8]) -> When {
+pub fn text_time(raw: [u8]) -> When {
     let is_number = for c in raw { if !std.text.is_ascii_digit(c) && c != '.' { break false } } else { raw.len > 0 }
     if is_number { return unix_time(raw) }
     // Unescaping every time took 6% of the whole run, and almost none has an escape.

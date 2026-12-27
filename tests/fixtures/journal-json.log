@@ -1,0 +1,5 @@
+{"SYSLOG_IDENTIFIER":"demo-json","_PID":"222143","_TRANSPORT":"stdout","MESSAGE":"demo is ready","PRIORITY":"6","__REALTIME_TIMESTAMP":"1798366814245288","_HOSTNAME":"app-1"}
+{"_HOSTNAME":"app-1","__REALTIME_TIMESTAMP":"1798366814245288","SYSLOG_IDENTIFIER":"demo-json","_TRANSPORT":"stdout","MESSAGE":"{\"level\":\"info\",\"request_id\":\"50ff8345-ca0d-443d-b112-12cf98f56059\",\"msg\":\"GET /pay \\\"x\\\"\"}","_PID":"222143","PRIORITY":"6"}
+{"_TRANSPORT":"stdout","MESSAGE":"{\"level\":\"warn\",\"request_id\":\"50ff8345-ca0d-443d-b112-12cf98f56059\",\"msg\":\"db pool empty\"}","__REALTIME_TIMESTAMP":"1798366814245288","_PID":"222143","PRIORITY":"6","SYSLOG_IDENTIFIER":"demo-json","_HOSTNAME":"app-1"}
+{"PRIORITY":"6","MESSAGE":"level=error request_id=50ff8345-ca0d-443d-b112-12cf98f56059 msg=\"charge failed\"","__REALTIME_TIMESTAMP":"1798366814245288","_TRANSPORT":"stdout","SYSLOG_IDENTIFIER":"demo-json","_HOSTNAME":"app-1","_PID":"222143"}
+{"PRIORITY":"6","_TRANSPORT":"stdout","__REALTIME_TIMESTAMP":"1798366814258185","_HOSTNAME":"app-1","MESSAGE":[98,97,100,32,255,32,98,121,116,101],"SYSLOG_IDENTIFIER":"demo-json","_PID":"222146"}

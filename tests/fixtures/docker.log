@@ -1,0 +1,4 @@
+{"log":"payments is ready {not json}\n","stream":"stdout","time":"2026-12-27T09:46:18.709467113Z"}
+{"log":"{\"time\":\"2026-12-27T09:46:18Z\",\"level\":\"info\",\"request_id\":\"b7c1f0a2-0000-4000-8000-000000000001\",\"msg\":\"charge ok\"}\n","stream":"stdout","time":"2026-12-27T09:46:18.710617939Z"}
+{"log":"{\"time\":\"2026-12-27T09:46:20Z\",\"level\":\"warn\",\"request_id\":\"b7c1f0a2-0000-4000-8000-000000000002\",\"msg\":\"db pool empty\"}\n","stream":"stderr","time":"2026-12-27T09:46:20.712609827Z"}
+{"log":"{\"time\":\"2026-12-27T09:46:22Z\",\"level\":\"error\",\"request_id\":\"b7c1f0a2-0000-4000-8000-000000000002\",\"msg\":\"charge failed\"}\n","stream":"stderr","time":"2026-12-27T09:46:22.714524878Z"}
