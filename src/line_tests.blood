@@ -21,19 +21,87 @@ test "--id replaces the built-in names" {
     assert m.id.is_none()
 }
 
+test "every ID name is known, with a dot and inside an object" {
+    for i in 0..ID_NAMES.len() {
+        let .Some(l) = read_line("{\"${ID_NAMES[i]}\":\"x\"}", "") else { assert false; return }
+        assert l.id_rank == i && unescape(l.id ?? b"") == "x"
+        let .Some(m) = read_line("{\"mdc\":{\"${ID_NAMES[i]}\":\"x\"}}", "") else { assert false; return }
+        // An object in mdc is not looked into.
+        assert m.id.is_some() == (ID_NAMES[i] != "req.id" && ID_NAMES[i] != "trace.id")
+    }
+    for text in [r#"{"req":{"id":7}}"#, r#"{"trace":{"id":"7"}}"#, r#"{"X-Request-ID":"7"}"#, r#"{"logging.googleapis.com/trace":"projects/p/traces/7"}"#, "trace.id=7 a=b"] {
+        let .Some(l) = read_line(text, "") else { assert false; return }
+        assert unescape(l.id ?? b"") == "7"
+    }
+}
+
+test "a span, a user or an unknown object gives no request ID" {
+    for text in [
+        r#"{"span":{"id":"7"},"span.id":"7","span_id":"7","spanId":"7","SpanId":"7","@sp":"7","logging.googleapis.com/spanId":"7"}"#,
+        r#"{"user":{"id":"7","request_id":"7"},"user.id":"7","userId":"7","id":"7"}"#,
+        r#"{"req":{"user":{"id":"7"}},"req.user.id":"7","mdc":{"spanId":"7","userId":"7"},"trace":{"span":{"id":"7"}}}"#,
+        r#"{"request":{"id":"7"},"a.b.request_id":"7",".id":"7","req.":"7","":"7"}"#,
+    ] {
+        let .Some(l) = read_line(text, "") else { assert false; return }
+        assert l.id.is_none()
+    }
+}
+
+test "--id can be inside an object" {
+    for text in [r#"{"ctx":{"job":{"id":"7","x":1}},"request_id":"r"}"#, r#"{"ctx.job.id":"7","trace":{"id":"t"}}"#, "ctx.job.id=7 request_id=r"] {
+        let .Some(l) = read_line(text, "ctx.job.id") else { assert false; return }
+        assert unescape(l.id ?? b"") == "7"
+    }
+    for text in [r#"{"ctx":{"id":"7"},"req":{"id":"r"}}"#, r#"{"ctx":"7","job":{"id":"7"}}"#, r#"{"":"7","ctx":{"":"7"}}"#] {
+        let .Some(l) = read_line(text, "ctx.job.id") else { assert false; return }
+        assert l.id.is_none()
+    }
+}
+
+test "--id can be eight objects deep" {
+    let .Some(l) = read_line(r#"{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"id":"7"}}}}}}}}}"#, "a.a.a.a.a.a.a.a.id") else { assert false; return }
+    assert l.id.is_some()
+    let .Some(m) = read_line(r#"{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"id":"7"}}}}}}}}}}"#, "a.a.a.a.a.a.a.a.a.id") else { assert false; return }
+    assert m.id.is_none()
+}
+
+test "level, status and service with a dot or inside an object" {
+    for text in [
+        r#"{"log.level":"error","service.name":"s","http.response.status_code":503}"#,
+        r#"{"log":{"level":"error"},"service":{"name":"s"},"http":{"response":{"status_code":503}}}"#,
+        r#"{"SeverityText":"ERROR","Resource":{"service.name":"s"},"httpRequest":{"status":503}}"#,
+        r#"{"@l":"Error","service":"s","service.name":"other","StatusCode":503}"#,
+    ] {
+        let .Some(l) = read_line(text, "") else { assert false; return }
+        assert l.level == Level.Error && l.status == 503 && unescape(l.service ?? b"") == "s"
+    }
+    // Broken inside is broken.
+    assert read_line(r#"{"log":{"level":"error",}}"#, "").is_none()
+}
+
+test "without a level, only compact Serilog lines are Information" {
+    let .Some(a) = read_line(r#"{"@t":"2026-12-27T10:00:00Z","@mt":"x"}"#, "") else { assert false; return }
+    let .Some(b) = read_line(r#"{"@timestamp":"2026-12-27T10:00:00Z","message":"x"}"#, "") else { assert false; return }
+    assert a.level == Level.Low && b.level == Level.Missing
+}
+
 test "an empty or null id is no id" {
     let .Some(l) = read_line(r#"{"request_id":"","trace_id":null}"#, "") else { assert false; return }
     assert l.id.is_none()
 }
 
 test "levels in any case" {
-    for name in ["error", "ERROR", "Error", "fatal", "CRITICAL"] {
+    for name in ["error", "ERROR", "Error", "err", "fatal", "CRITICAL", "crit", "panic", "dpanic", "alert", "emerg", "EMERGENCY"] {
         let .Some(l) = read_line("{\"level\":\"${name}\"}", "") else { assert false; return }
         assert l.failed()
     }
     for name in ["warn", "WARNING"] {
         let .Some(l) = read_line("{\"level\":\"${name}\"}", "") else { assert false; return }
         assert l.problem() && !l.failed()
+    }
+    for name in ["Information", "info", "debug", "trace", "notice", "verbose", "http", "silly"] {
+        let .Some(l) = read_line("{\"level\":\"${name}\"}", "") else { assert false; return }
+        assert l.level == Level.Low
     }
     let .Some(n) = read_line(r#"{"level":55}"#, "") else { assert false; return }
     assert n.level == Level.Unknown && !n.problem()

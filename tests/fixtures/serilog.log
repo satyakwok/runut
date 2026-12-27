@@ -1,0 +1,4 @@
+{"@t":"2026-12-27T10:00:00.000Z","@mt":"GET /ok","@tr":"4bf92f3577b34da6a3ce929d0e0e4701","@sp":"00f067aa0ba902b0","RequestId":"0HNPVG1HI42T:00000001"}
+{"@t":"2026-12-27T10:00:01.000Z","@mt":"GET /pay","@tr":"4bf92f3577b34da6a3ce929d0e0e4702","@sp":"00f067aa0ba902b1","RequestId":"0HNPVG1HI42T:00000002"}
+{"@t":"2026-12-27T10:00:02.000Z","@mt":"db pool empty","@l":"Warning","@tr":"4bf92f3577b34da6a3ce929d0e0e4702","@sp":"00f067aa0ba902b2","RequestId":"0HNPVG1HI42T:00000002"}
+{"@t":"2026-12-27T10:00:03.000Z","@mt":"charge failed","@l":"Error","@tr":"4bf92f3577b34da6a3ce929d0e0e4702","@sp":"00f067aa0ba902b3","RequestId":"0HNPVG1HI42T:00000002"}

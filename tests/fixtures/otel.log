@@ -1,0 +1,4 @@
+{"Timestamp":"2026-12-27T10:00:00.000Z","SeverityText":"INFO","SeverityNumber":9,"Body":"GET /ok","TraceId":"4bf92f3577b34da6a3ce929d0e0e4701","SpanId":"00f067aa0ba902b0","Resource":{"service.name":"api"}}
+{"Timestamp":"2026-12-27T10:00:01.000Z","SeverityText":"INFO","SeverityNumber":9,"Body":"GET /pay","TraceId":"4bf92f3577b34da6a3ce929d0e0e4702","SpanId":"00f067aa0ba902b1","Resource":{"service.name":"api"}}
+{"Timestamp":"2026-12-27T10:00:02.000Z","SeverityText":"WARN","SeverityNumber":13,"Body":"db pool empty","TraceId":"4bf92f3577b34da6a3ce929d0e0e4702","SpanId":"00f067aa0ba902b2","Resource":{"service.name":"api"}}
+{"Timestamp":"2026-12-27T10:00:03.000Z","SeverityText":"ERROR","SeverityNumber":17,"Body":"charge failed","TraceId":"4bf92f3577b34da6a3ce929d0e0e4702","SpanId":"00f067aa0ba902b3","Resource":{"service.name":"api"}}

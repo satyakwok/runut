@@ -11,7 +11,7 @@ file (.gz). With no FILE, or when FILE is -, it reads standard input.
 A warning that is about as common in requests that did not fail is not used
 as a first problem. Such warnings are listed after the groups.
 
-  --id NAME        the field that holds the request ID (top level)
+  --id NAME        the field with the request ID, like req_id or ctx.id
   --all            show all groups, not only the 10 biggest
   --json           print the same data as JSON
   --keep-warnings  use every warning, also the common ones

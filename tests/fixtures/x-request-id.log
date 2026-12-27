@@ -1,0 +1,4 @@
+{"level":"info","x-request-id":"4bf92f3577b34da6a3ce929d0e0e4701","time":"2026-12-27T10:00:00.000Z","msg":"GET /ok"}
+{"level":"info","x-request-id":"4bf92f3577b34da6a3ce929d0e0e4702","time":"2026-12-27T10:00:01.000Z","msg":"GET /pay"}
+{"level":"warn","x-request-id":"4bf92f3577b34da6a3ce929d0e0e4702","time":"2026-12-27T10:00:02.000Z","msg":"db pool empty"}
+{"level":"error","x-request-id":"4bf92f3577b34da6a3ce929d0e0e4702","time":"2026-12-27T10:00:03.000Z","msg":"charge failed"}

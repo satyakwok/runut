@@ -1,0 +1,4 @@
+{"sequenceNumber":0,"timestamp":1798365600000,"nanoseconds":0,"level":"INFO","threadName":"main","loggerName":"demo.Pay","mdc":{"spanId":"00f067aa0ba902b0","traceId":"4bf92f3577b34da6a3ce929d0e0e4701"},"message":"GET /ok"}
+{"sequenceNumber":1,"timestamp":1798365601000,"nanoseconds":0,"level":"INFO","threadName":"main","loggerName":"demo.Pay","mdc":{"spanId":"00f067aa0ba902b1","traceId":"4bf92f3577b34da6a3ce929d0e0e4702"},"message":"GET /pay"}
+{"sequenceNumber":2,"timestamp":1798365602000,"nanoseconds":0,"level":"WARN","threadName":"main","loggerName":"demo.Pay","mdc":{"spanId":"00f067aa0ba902b2","traceId":"4bf92f3577b34da6a3ce929d0e0e4702"},"message":"db pool empty"}
+{"sequenceNumber":3,"timestamp":1798365603000,"nanoseconds":0,"level":"ERROR","threadName":"main","loggerName":"demo.Pay","mdc":{"spanId":"00f067aa0ba902b3","traceId":"4bf92f3577b34da6a3ce929d0e0e4702"},"message":"charge failed"}

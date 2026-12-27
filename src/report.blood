@@ -219,7 +219,7 @@ priv fn notes_of(input: Input, st: State, grouped: Grouped, fields: Vec<str>) ->
         notes.push("No ID field found, so lines cannot be joined into requests. Looked for: ${looked}. Fields seen: ${std.text.join(fields, ", ")}. Use --id NAME to pick one.")
     }
     let used: Vec<str> = []
-    for i in 0..6u64 { if t.id_fields[i] > 0 { used.push("${ID_NAMES[i]} (${plural(t.id_fields[i], "line")})") } }
+    for i in 0..ID_NAMES.len() { if t.id_fields[i] > 0 { used.push("${ID_NAMES[i]} (${plural(t.id_fields[i], "line")})") } }
     if st.id_name.is_empty() && used.len() > 1 {
         notes.push("More than one ID field is in use: ${std.text.join(used, ", ")}. Lines are joined when the values are equal. Use --id NAME to use only one.")
     }
