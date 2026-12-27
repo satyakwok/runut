@@ -138,10 +138,10 @@ JSON or logfmt by itself:
 | only a time | `2026-12-27T10:00:02.5Z {...}` |
 
 A line without a service gets the name before `|`. A line without a time gets
-the one before it, if that has a time zone. Other text before a line is not
-taken off, so normal text with a brace in it is still skipped. For stern, the
-pod name has to end like the ones Kubernetes makes. Long lines that Kubernetes
-cut into parts are skipped.
+the one before it, if that has a time zone. Color codes in that text are fine.
+Other text before a line is not taken off, so normal text with a brace in it is
+still skipped. For stern, the pod name has to end like the ones Kubernetes
+makes. Long lines that Kubernetes cut into parts are skipped.
 
 The same logs as gzip files work too, for example from log rotation. runut
 looks at the first bytes, not at the name. When the file name is used as the

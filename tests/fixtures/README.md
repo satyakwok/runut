@@ -11,8 +11,8 @@ Short logs from real loggers, 2026-12-26, if nothing else is said. Host names an
 - `pino-http.log`: pino-http, 2026-12-27. The headers and the error stack were taken out.
 - `journal.log`: journalctl, 2026-12-27, from lines sent with systemd-cat.
 - `ecs.log`, `ecs-nested.log`, `otel.log`, `serilog.log`, `google.log`, `logback.log`,
-  `traefik.log`, `zerolog.log`, `x-request-id.log`, `compose.log`, `kubernetes.log`, `stern.log`:
-  written by hand, with the format from the docs or the source of each project. Not from a
+  `traefik.log`, `zerolog.log`, `x-request-id.log`, `compose.log`, `compose-color.log`,
+  `kubernetes.log`, `stern.log`: written by hand, with the format from the docs or the source of each project. Not from a
   running program.
 - `expected.txt`: what runut prints for `winston.log fastify.log slog-text.log`. The release workflow
   compares the built files with it.
