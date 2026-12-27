@@ -11,7 +11,7 @@ pub fn page(install: str) -> str fails { Wrong } {
     let json = web.report(web.sample(), ["--json"])
     let whole = try { std.json.decode<Report>(json)? } catch { e => fail Wrong { msg: "the JSON of runut has changed: ${e.format()}" } }
     let shown = try { std.json.decode<ShownReport>(json)? } catch { e => fail Wrong { msg: "the JSON of runut has changed: ${e.format()}" } }
-    let main = html.Html.concat([hero(install, paper(whole)?), slider(), output(text_output(text), json_output(shown)), try_it(), numbers(), limits()])
+    let main = html.Html.concat([hero(install, paper(whole)?), slider(), output(text_output(text), json_output(shown)), containers(), try_it(), numbers(), limits()])
     let doc = try { html.strict"""
         <!DOCTYPE html>
         <html lang="en"><head><meta charset="utf-8">
@@ -83,6 +83,17 @@ priv fn output(text: html.Html, json: html.Html) -> html.Html {
         <pre id="text-out" role="tabpanel" aria-labelledby="text" tabindex="0">$text</pre>
         <pre id="json-out" role="tabpanel" aria-labelledby="json" tabindex="0" class="off">$json</pre>
         <p class="soft">real output from generated sample logs.</p></div>
+        </section>
+        """
+}
+
+priv fn containers() -> html.Html {
+    html"""
+        <section class="ex"><div><h2>From containers</h2><p>pipe the logs in. it takes off the names that docker compose and Kubernetes put before each line.</p></div>
+        <div><pre tabindex="0" aria-label="Commands for Docker and Kubernetes">docker compose logs --no-color | runut
+        docker logs api 2&gt;&amp;1 | runut
+        kubectl logs deploy/api | runut</pre>
+        <p class="soft">compose has the logs of all services, so a request can be followed from one to the next.</p></div>
         </section>
         """
 }
