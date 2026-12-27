@@ -1,0 +1,100 @@
+namespace runut
+
+// What docker compose, Kubernetes, stern or journalctl put in front of a log line.
+@derive(Copy)
+priv struct Prefix { service: Option<[u8]>, when: When, rest: [u8], sure: bool }
+
+// The text up to a space, and what comes after the spaces.
+priv fn split_word(text: [u8]) -> ([u8], [u8]) from { text } {
+    let end = std.bytes.find_byte(text, 0, text.len, ' ')
+    let next = end
+    while next < text.len && text[next] == ' ' { next += 1 }
+    (text[0..end], text[next..text.len])
+}
+
+priv fn is_name(word: [u8]) -> bool {
+    for c in word {
+        if !std.text.is_ascii_alpha(c) && !std.text.is_ascii_digit(c) && c != '-' && c != '_' && c != '.' { break false }
+    } else { word.len > 0 }
+}
+
+// Kubernetes ends a pod name with a number or with letters and digits, but it never picks a vowel.
+// So the words of a normal text are not taken for a pod.
+priv fn is_pod(word: [u8]) -> bool {
+    let .Some(dash) = std.bytes.rfind_byte(word, '-') else { return false }
+    let digits: u64 = 0
+    for c in word[dash + 1..word.len] {
+        if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' { return false }
+        if std.text.is_ascii_digit(c) { digits += 1 }
+    }
+    is_name(word) && (digits > 0 || word.len - dash == 6)
+}
+
+// "pod container ", with the namespace before it when stern shows more than one.
+priv fn after_stern(text: [u8]) -> Option<[u8]> from { text } {
+    let (first, one) = split_word(text)
+    let (second, two) = split_word(one)
+    let (third, three) = split_word(two)
+    if is_name(first) && is_pod(second) && is_name(third) { return .Some(three) }
+    if is_pod(first) && is_name(second) { .Some(two) } else { .None }
+}
+
+priv fn is_syslog_time(month: [u8], day: [u8], time: [u8]) -> bool {
+    month.len == 3 && std.text.is_ascii_upper(month[0]) && day.len > 0 && std.text.is_ascii_digit(day[0])
+        && time.len >= 8 && time[2] == ':' && time[5] == ':'
+}
+
+// "host name[12]: ", or the same text when it is not there.
+priv fn after_host(text: [u8]) -> [u8] from { text } {
+    let (_, one) = split_word(text)
+    let (name, two) = split_word(one)
+    if std.bytes.ends_with(name, "]:") { two } else { text }
+}
+
+priv fn after_stream(text: [u8]) -> [u8] from { text } {
+    let (stream, one) = split_word(text)
+    let (tag, two) = split_word(one)
+    // F is a full line. The parts of a long line have a P and cannot be read.
+    if (std.bytes.eq(stream, "stdout") || std.bytes.eq(stream, "stderr")) && std.bytes.eq(tag, "F") { two } else { text }
+}
+
+priv fn prefix_of(text: [u8]) -> Prefix from { text } {
+    let out = Prefix { service: .None, when: .Missing, rest: text, sure: true }
+    let (first, one) = split_word(text)
+    if is_name(first) && std.bytes.starts_with(one, "| ") {
+        out.service = .Some(first)
+        out.rest = split_word(one).1
+    } else if std.bytes.starts_with(first, "[pod/") && std.bytes.ends_with(first, "]") { out.rest = one }
+    else if after_stern(text) is .Some(rest) {
+        out.rest = rest
+        out.sure = false
+    }
+    let (time, after) = split_word(out.rest)
+    if time.len >= 20 && time[10] == 'T' && text_time(time) is .At { ns } {
+        out.when = .At { ns }
+        out.rest = after_host(after_stream(after))
+        return out
+    }
+    let (day, two) = split_word(after)
+    let (clock, three) = split_word(two)
+    if is_syslog_time(time, day, clock) { out.rest = after_host(three) }
+    out
+}
+
+// The JSON or logfmt in a line that read_line can read.
+pub fn without_prefix(src: [u8]) -> [u8] from { src } {
+    if is_json(src) || read_logfmt(src, "").is_some() { src } else { prefix_of(std.bytes.trim_ascii_start(src)).rest }
+}
+
+// Only for a line that is not JSON or logfmt by itself.
+pub fn read_prefixed(src: [u8], id_name: str) -> Option<Line> fails { std.json.Bad } {
+    let prefix = prefix_of(std.bytes.trim_ascii_start(src))
+    if prefix.rest.len == src.len { return .None }
+    let found: Option<Line> = if is_json(prefix.rest) { .Some(read_object(prefix.rest, id_name)?) } else { read_logfmt(prefix.rest, id_name) }
+    let .Some(line) = found else { return .None }
+    // Two words and some fields can still be a normal text, a log line has a time or a level.
+    if !prefix.sure && line.when == When.Missing && line.level == Level.Missing { return .None }
+    if line.service.is_none() { line.service = prefix.service }
+    if line.when == When.Missing { line.when = prefix.when }
+    .Some(line)
+}

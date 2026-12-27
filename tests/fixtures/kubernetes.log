@@ -1,0 +1,4 @@
+2026-12-27T10:00:00.123456789Z stdout F level=info request_id=4bf92f3577b34da6a3ce929d0e0e4701 msg="GET /ok"
+2026-12-27T10:00:01.123456789Z stdout F level=info request_id=4bf92f3577b34da6a3ce929d0e0e4702 msg="GET /pay"
+2026-12-27T10:00:02.123456789Z stdout F level=warn request_id=4bf92f3577b34da6a3ce929d0e0e4702 msg="db pool empty"
+2026-12-27T10:00:03.123456789Z stdout F level=error request_id=4bf92f3577b34da6a3ce929d0e0e4702 msg="charge failed"

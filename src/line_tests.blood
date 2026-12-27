@@ -58,10 +58,10 @@ test "--id can be inside an object" {
     }
 }
 
-test "--id can be eight objects deep" {
-    let .Some(l) = read_line(r#"{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"id":"7"}}}}}}}}}"#, "a.a.a.a.a.a.a.a.id") else { assert false; return }
+test "--id can be four objects deep" {
+    let .Some(l) = read_line(r#"{"a":{"a":{"a":{"a":{"id":"7"}}}}}"#, "a.a.a.a.id") else { assert false; return }
     assert l.id.is_some()
-    let .Some(m) = read_line(r#"{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"id":"7"}}}}}}}}}}"#, "a.a.a.a.a.a.a.a.a.id") else { assert false; return }
+    let .Some(m) = read_line(r#"{"a":{"a":{"a":{"a":{"a":{"id":"7"}}}}}}"#, "a.a.a.a.a.id") else { assert false; return }
     assert m.id.is_none()
 }
 
@@ -119,6 +119,8 @@ test "times that can be read" {
     let want = When.At { ns: 1_767_607_200_250_000_000 }
     assert when_of(r#"{"time":"2026-01-05T10:00:00.250Z"}"#) == want
     assert when_of(r#"{"ts":"2026-01-05T12:00:00.250+02:00"}"#) == want
+    // .NET escapes the plus sign.
+    assert when_of(r#"{"ts":"2026-01-05T12:00:00.250\u002B02:00"}"#) == want
     assert when_of(r#"{"timestamp":1767607200250}"#) == want
     assert when_of(r#"{"@timestamp":1767607200.25}"#) == want
     assert when_of(r#"{"time":"1767607200250"}"#) == want

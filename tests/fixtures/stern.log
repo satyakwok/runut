@@ -1,0 +1,4 @@
+api-5d9c7b6f4-x2x9k api {"time":"2026-12-27T10:00:00.000Z","level":"info","request_id":"4bf92f3577b34da6a3ce929d0e0e4701","msg":"GET /ok"}
+api-5d9c7b6f4-x2x9k api {"time":"2026-12-27T10:00:01.000Z","level":"info","request_id":"4bf92f3577b34da6a3ce929d0e0e4702","msg":"GET /pay"}
+api-5d9c7b6f4-x2x9k api {"time":"2026-12-27T10:00:02.000Z","level":"warn","request_id":"4bf92f3577b34da6a3ce929d0e0e4702","msg":"db pool empty"}
+api-5d9c7b6f4-x2x9k api {"time":"2026-12-27T10:00:03.000Z","level":"error","request_id":"4bf92f3577b34da6a3ce929d0e0e4702","msg":"charge failed"}

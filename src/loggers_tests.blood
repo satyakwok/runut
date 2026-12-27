@@ -57,6 +57,48 @@ test "other field names" {
     }
 }
 
+test "a prefix before the line" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        for (name, service, skipped) in [("compose.log", "api-1", 1u64), ("kubernetes.log", "kubernetes.log", 0), ("stern.log", "stern.log", 0), ("journal.log", "journal.log", 0)] {
+            let out = on([name.clone()])?
+            assert groups_in(out)? == ["1 ${service} db pool empty"]
+            assert summary(out, "skipped")? == skipped
+        }
+        // The time comes from the prefix when the line has none.
+        assert on(["kubernetes.log"])?.contains("\"time\":\"2026-12-27T10:00:02.123Z\"")
+    }
+}
+
+test "prefixes with JSON and logfmt" {
+    for prefix in [
+        "api-1  | ", "my_app.web-1 | ", "api-1  | 2026-12-27T10:00:00.5Z ", "[pod/api-0/api] ", "[pod/api-0/api] 2026-12-27T10:00:00Z ",
+        "2026-12-27T10:00:00Z ", "2026-12-27T10:00:00.123456789Z stderr F ", "2026-12-27T10:00:00+07:00 host api[12]: ",
+        "Dec 27 10:00:00 host api[12]: ", "Dec  7 10:00:00.123456 host api[12]: ",
+        "api-0 api ", "api-7d9f api ", "api-bcdfg api ", "shop api-7d9f api ", "my-shop api-7d9f api 2026-12-27T10:00:00Z ",
+    ] {
+        for text in ["{\"level\":\"error\",\"request_id\":\"7\"}", "level=error request_id=7"] {
+            let .Some(l) = read_line("${prefix}${text}\r", "") else { assert false; return }
+            assert l.failed() && unescape(l.id ?? b"") == "7"
+            assert (l.service is .Some(_)) == prefix.contains("|")
+        }
+    }
+    // The line's own service and time win.
+    let .Some(l) = read_line(r#"api-1 | 2026-12-27T10:00:00Z {"time":"2026-01-05T10:00:00.25Z","service":"pay","status":500}"#, "") else { assert false; return }
+    assert unescape(l.service ?? b"") == "pay" && l.when == When.At { ns: 1_767_607_200_250_000_000 }
+}
+
+test "normal text with a brace is not a log line" {
+    let json = "{\"level\":\"error\",\"time\":1767607200}"
+    for start in [
+        "got ", "bad body ", "re-parse failed ", "ERROR ", "a b c ", "user said: ", "retry-later now ", "| ", "a b | ", "api-1 |",
+        "2026-12-27T10:00:00Z ERROR ", "2026-12-27T10:00:00Z ERROR parser: ", "2026-12-27T10:00:00Z stdout P ", "2026-12-27 10:00:00 ",
+        "Dec 27 10:00:00 host said ", "[main] ", "[pod/x ", "10:00:00 ",
+    ] { assert read_line("${start}${json}", "").is_none() }
+    for text in ["step-2 done {\"status\":500}", "step-2 done status=500 ms=3", "api-1 | {\"level\":\"error\"} x", "api-1 | ready {}", "api-1 | "] {
+        assert read_line(text, "").is_none()
+    }
+}
+
 test "normal text is not logfmt" {
     for text in ["retry count=5", "count=5", "count=5 then stop", "a=1 b=\"open", "a=1 b=\"x\"y", "=1 b=2", "GET /?a=1 b=2"] {
         assert read_line(text, "").is_none()
