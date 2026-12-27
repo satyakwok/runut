@@ -1,0 +1,4 @@
+Dec 27 07:13:33 host demo-api[199543]: {"level":"info","request_id":"473d5aff-db3b-4ef1-94e2-481797b99ca1","msg":"GET /ok"}
+Dec 27 07:13:33 host demo-api[199543]: {"level":"info","request_id":"836f3de2-8be8-493b-b23f-bc6fa07745ca","msg":"GET /pay"}
+Dec 27 07:13:33 host demo-api[199543]: {"level":"warn","request_id":"836f3de2-8be8-493b-b23f-bc6fa07745ca","msg":"db pool empty"}
+Dec 27 07:13:33 host demo-api[199543]: {"level":"error","request_id":"836f3de2-8be8-493b-b23f-bc6fa07745ca","msg":"charge failed"}

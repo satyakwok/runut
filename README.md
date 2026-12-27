@@ -109,6 +109,24 @@ One JSON object or one logfmt entry (`key=value key=value`) per line. Other
 lines are skipped and counted. The logs of Fastify (pino), winston, structlog
 and Go's slog work.
 
+Some tools put text before each line. runut takes it off when the line is not
+JSON or logfmt by itself:
+
+| From | Looks like |
+|---|---|
+| docker compose | `api-1  \| {...}` |
+| Kubernetes log files | `2026-12-27T10:00:02.5Z stdout F {...}` |
+| stern | `api-7d9f api {...}`, also with the namespace first |
+| `kubectl logs --prefix` | `[pod/api-7d9f/api] {...}` |
+| journalctl | `Dec 27 10:00:02 host api[12]: {...}`, also with `-o short-iso` |
+| only a time | `2026-12-27T10:00:02.5Z {...}` |
+
+A line without a service gets the name before `|`. A line without a time gets
+the one before it, if that has a time zone. Other text before a line is not
+taken off, so normal text with a brace in it is still skipped. For stern, the
+pod name has to end like the ones Kubernetes makes. Long lines that Kubernetes
+cut into parts are skipped.
+
 The same logs as gzip files work too, for example from log rotation. runut
 looks at the first bytes, not at the name. When the file name is used as the
 service, `.gz` at the end is left out.

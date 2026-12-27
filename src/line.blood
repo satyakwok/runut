@@ -210,7 +210,9 @@ priv fn unix_time(raw: [u8]) -> When {
 priv fn text_time(raw: [u8]) -> When {
     let is_number = for c in raw { if !std.text.is_ascii_digit(c) && c != '.' { break false } } else { raw.len > 0 }
     if is_number { return unix_time(raw) }
-    let text = std.json.key_str(raw) ?? return .Unreadable
+    // Unescaping every time took 6% of the whole run, and almost none has an escape.
+    let plain = std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len
+    let text = if plain { std.bytes.to_str_ascii(raw) ?? "" } else { std.json.key_str(raw) ?? "" }
     try { When.At { ns: std.time.parse_rfc3339(text)?.ns } } catch { std.Malformed { .. } => When.Unreadable }
 }
 
@@ -226,9 +228,15 @@ priv fn status_of(raw: [u8]) -> u64 {
 
 pub fn is_json(src: [u8]) -> bool { std.bytes.starts_with(std.bytes.trim_ascii_start(src), "{") }
 
+// One try for all, and the rare kinds of lines in read_text: a layer more on the way of a JSON
+// line took 8% more time.
+@inline
 pub fn read_line(src: [u8], id_name: str) -> Option<Line> {
-    if !is_json(src) { return read_logfmt(src, id_name) }
-    try { .Some(read_object(src, id_name)?) } catch { std.json.Bad { .. } => .None }
+    try { if is_json(src) { .Some(read_object(src, id_name)?) } else { read_text(src, id_name)? } } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn read_text(src: [u8], id_name: str) -> Option<Line> fails { std.json.Bad } {
+    if read_logfmt(src, id_name) is .Some(line) { .Some(line) } else { read_prefixed(src, id_name)? }
 }
 
 // Where each field was found, as an index in its list of names. A lower one wins.
@@ -286,15 +294,15 @@ priv fn set_field(mut line: Line, mut ranks: Ranks, slot: Slot, rank: u64, raw: 
 }
 
 // Objects inside objects, enough for every known name. Only a long --id name can go deeper.
-priv const DEPTH_MAX: u64 = 8
+priv const DEPTH_MAX: u64 = 4
 
-priv fn read_object(src: [u8], id_name: [u8]) -> Line fails { std.json.Bad } {
+pub fn read_object(src: [u8], id_name: [u8]) -> Line fails { std.json.Bad } {
     let p = std.json.Pull.new(src)
     p.enter_object()?
     let line = empty_line(src)
     let ranks = Ranks {}
     let at = Inside { slot: .Top, used: 0 }
-    let outer: [Inside; 8] = [at; 8]
+    let outer: [Inside; 4] = [at; 4]
     let depth: u64 = 0
     while true {
         let .Some(key) = p.next_field_key()? else {
@@ -353,7 +361,7 @@ pub fn next_pair(src: [u8], mut at: u64) -> Option<([u8], [u8])> from { src } {
 }
 
 // Every word has to be key=value, with two or more, so normal text is not taken for logfmt.
-priv fn read_logfmt(line_text: [u8], id_name: str) -> Option<Line> {
+pub fn read_logfmt(line_text: [u8], id_name: str) -> Option<Line> {
     let src = std.bytes.trim_ascii_end(line_text)
     let line = empty_line(src)
     let ranks = Ranks {}
