@@ -32,3 +32,5 @@ jobs:
           echo "$out" | tail -n 1 | grep -qx 'ok: 0 lint findings'
       - name: Test
         run: blood test
+      - name: Installer
+        run: sh tests/install.sh

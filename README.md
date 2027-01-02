@@ -64,6 +64,15 @@ cp "$name/runut" ~/.local/bin/
 
 To type only `runut`, `~/.local/bin` has to be in your `PATH`.
 
+On Linux x86_64 and arm64, this script picks the latest release for you.
+It checks the SHA-256 sum before replacing `~/.local/bin/runut`.
+
+```sh
+script=$(mktemp) &&
+  curl -fsSL -o "$script" https://raw.githubusercontent.com/satyakwok/runut/main/install.sh &&
+  sh "$script"
+```
+
 ### Build from source
 
 You need [Blood](https://github.com/anomalyco/blood) 0.0.24 and Clang 16 or
