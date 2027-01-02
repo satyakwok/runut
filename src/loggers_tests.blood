@@ -228,3 +228,50 @@ test "fields of real loggers" {
     let .Some(d) = read_line(r#"{"res":{"statusCode":null},"level":30}"#, "") else { assert false; return }
     assert d.level == Level.Low && d.status == 0
 }
+
+test "Rails and Spring tag the first warning and the failure with the same ID" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        for (service, lines) in [
+            ("app.log", "W, [2026-12-27T10:00:01.000 #1] WARN -- : [abc123] db pool empty\nE, [2026-12-27T10:00:02.000 #1] ERROR -- : [abc123] charge failed\n"),
+            ("api", "2026-12-27 10:00:01.000 WARN  [api,abc123,def] 1 --- [main] a.B : db pool empty\n2026-12-27 10:00:02.000 ERROR [api,abc123,ghi] 1 --- [main] a.B : charge failed\n"),
+        ] {
+            std.sys.write_text("app.log", lines)?
+            let out = go(["--json", "app.log"], Limits {})?.out
+            assert summary(out, "skipped")? == 0
+            assert groups_in(out)? == ["1 ${service} db pool empty"]
+            assert out.contains("\"id\":\"abc123\"") && out.contains("charge failed")
+            assert out.contains("no time") && !out.contains("WARNING")
+        }
+    }
+}
+
+test "tagged text needs a complete header and a single unambiguous ID" {
+    for s in [
+        "ERROR [abc123] charge failed",
+        "2026-12-27 10:00:02.000 ERROR [api,xyz123,def] 1 --- [main] a.B : charge failed",
+        "2026-12-27 10:00:02.000 ERROR [api,abc123,def] 1 --- ] a.B : charge failed",
+        "E, [2026-12-27T10:00:02.000 #1] ERROR -- : [ActiveJob] charge failed",
+        "E, [2026-12-27T10:00:02.000 #1] ERROR -- : [api] [abc123] charge failed",
+        "E, [2026-12-27T10:00:02.000 #1] ERROR -- : [] charge failed",
+        "2026-12-27 10:00:02.000 ERROR [api,,def] 1 --- [main] a.B : charge failed",
+        "2026-12-27 10:00:02.000 ERROR [api,abc123,def] charge failed",
+    ] { assert read_line(s, "").is_none() }
+    let text = "E, [2026-12-27T10:00:02.000 #1] ERROR -- : [abc123] charge failed"
+    assert read_line(text, "job").is_none()
+}
+
+test "Rails keeps literal backslashes and a six-digit fraction" {
+    let text = r#"W, [2026-12-27T10:00:01.000123 #42]  WARN -- : [b7c1f0a2-0000-4000-8000-000000000001] C:\temp\new"#
+    let .Some(line) = read_line(text, "") else { assert false; return }
+    assert line.when == When.Unreadable && std.bytes.eq(line.pid, "42")
+    assert line_label(line, "app").message == r#"C:\temp\new"#
+}
+
+test "padded Spring thread and logger names keep the first warning" {
+    let line = "2026-12-27 10:00:01.000  WARN [api,abc123,def] 1 --- [           main] a.B          : db pool empty"
+    let .Some(w) = read_line(line, "") else { assert false; return }
+    assert w.level == Level.Warn && std.bytes.eq(w.message ?? b"", "db pool empty")
+    for id in ["12345a", "deadbeef"] {
+        assert read_line("E, [2026-12-27T10:00:02.000 #1] ERROR -- : [${id}] failed", "").is_some()
+    }
+}

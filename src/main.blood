@@ -4,9 +4,10 @@ pub const VERSION: str = "0.4.0"
 
 pub const HELP: str = "usage: runut [--id NAME] [--all] [--json] [--keep-warnings] [FILE...]
 
-Finds failed requests in JSON or logfmt logs, groups them by the first problem
-seen, and shows one example timeline for each group. A log can also be a gzip
-file (.gz). With no FILE, or when FILE is -, it reads standard input.
+Finds failed requests in JSON, logfmt and tagged Rails or Spring logs.
+Groups them by the first problem seen and shows one timeline per group.
+A log can also be a gzip file (.gz). With no FILE, or when FILE is -, it
+reads standard input.
 
 A warning that is about as common in requests that did not fail is not used
 as a first problem. Such warnings are listed after the groups.

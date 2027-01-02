@@ -1,0 +1,78 @@
+namespace runut
+
+// Only the two complete headers below identify the tag. A bracket in a message
+// or a thread name on its own is not a request ID.
+priv fn digits(s: [u8]) -> bool {
+    for c in s { if !std.text.is_ascii_digit(c) { break false } } else { s.len > 0 }
+}
+
+// Both loggers print local time without a zone. Check its shape, never assume UTC.
+priv fn local_stamp(s: [u8], sep: u8) -> bool {
+    s.len >= 21 && s.len <= 26 && s[4] == '-' && s[7] == '-' && s[10] == sep
+        && s[13] == ':' && s[16] == ':' && s[19] == '.'
+        && digits(s[0..4]) && digits(s[5..7]) && digits(s[8..10]) && digits(s[11..13])
+        && digits(s[14..16]) && digits(s[17..19]) && digits(s[20..s.len])
+}
+
+priv fn bracketed(word: [u8]) -> bool {
+    word.len > 2 && word[0] == '[' && word[word.len - 1] == ']'
+}
+
+priv fn hex_id(id: [u8]) -> bool {
+    for c in id { if !std.text.is_ascii_hexdigit(c) { break false } } else { id.len > 0 }
+}
+
+priv fn read_tagged(src: [u8], id_name: str) -> Option<Line> {
+    if !id_name.is_empty() || src.len < 32 { return .None }
+    let line = empty_line(src)
+    line.when = .Unreadable
+    line.plain_message = true
+    if std.bytes.eq(src[1..4], ", [") {
+        // Rails: E, [2026-12-27T10:00:02.000 #1] ERROR -- : [abc123] charge failed
+        let (stamp, rest) = split_word(src[4..src.len])
+        if !local_stamp(stamp, 'T') || !std.bytes.starts_with(rest, "#") { return .None }
+        let (pid, one) = split_word(rest[1..rest.len])
+        if pid.len < 2 || pid[pid.len - 1] != ']' || !digits(pid[0..pid.len - 1]) { return .None }
+        let (level, two) = split_word(one)
+        if level.len == 0 || src[0] != level[0] || !std.bytes.starts_with(two, "-- : ") { return .None }
+        let (tag, message) = split_word(two[5..two.len])
+        if !bracketed(tag) || std.bytes.starts_with(message, "[") { return .None }
+        // Rails tags can also be names like [ActiveJob].
+        let id = tag[1..tag.len - 1]
+        let request = id.len >= 6 && hex_id(id) && !digits(id)
+            && (id.len >= 8 || for c in id { if std.text.is_ascii_digit(c) { break true } } else { false })
+        if !request && !(id.len == 36 && uuid_at(id, 0)) { return .None }
+        line.pid = pid[0..pid.len - 1]
+        line.level_text = level
+        line.id = .Some(id)
+        line.message = .Some(message)
+    } else {
+        // Spring: 2026-12-27 10:00:02.000 ERROR [api,abc123,def] 1 --- [main] a.B : charge failed
+        if !local_stamp(src[0..23], ' ') || src[23] != ' ' { return .None }
+        let (level, one) = split_word(src[skip_gap(src, 23)..src.len])
+        let (tag, two) = split_word(one)
+        if !bracketed(tag) { return .None }
+        let a = std.bytes.find_byte(tag, 1, tag.len, ',')
+        if a == tag.len { return .None }
+        let b = std.bytes.find_byte(tag, a + 1, tag.len, ',')
+        if b == tag.len || !is_name(tag[1..a]) || !is_name(tag[b + 1..tag.len - 1]) { return .None }
+        let (pid, three) = split_word(two)
+        if !digits(pid) || !std.bytes.starts_with(three, "--- ") { return .None }
+        // Spring right-aligns the thread name inside the brackets.
+        let end = std.bytes.find_byte(three, 4, three.len, ']')
+        if end <= 5 || end + 1 >= three.len || three[4] != '[' || three[end + 1] != ' ' { return .None }
+        if std.bytes.trim_ascii(three[5..end]).len == 0 { return .None }
+        let (logger, rest) = split_word(three[skip_gap(three, end + 1)..three.len])
+        if logger.len == 0 || !std.bytes.starts_with(rest, ": ") { return .None }
+        let id = tag[a + 1..b]
+        if !hex_id(id) { return .None }
+        line.pid = pid
+        line.level_text = level
+        line.service = .Some(tag[1..a])
+        line.id = .Some(id)
+        line.message = .Some(rest[2..rest.len])
+    }
+    line.level = level_of(line.level_text)
+    if !line.known() { return .None }
+    .Some(line)
+}

@@ -33,4 +33,4 @@
 WARNING: 1 of 4 failed requests have a short counter ID, like 'a1', and no pid in the log. If the service was started again during a log, the same ID can be two requests mixed into one. Use a log of one run, or log an ID that is unique.
 Note: Only 6 successful requests to compare with, 20 are needed. So no warning was skipped, and a first problem that is a warning may be a harmless one.
 Note: More than one ID field is in use: request_id (2 lines), requestId (9 lines), reqId (13 lines). Lines are joined when the values are equal. Use --id NAME to use only one.
-3 files, 24 lines, 0 skipped (not JSON or logfmt), 4 failed requests, 0 failed lines without an ID
+3 files, 24 lines, 0 skipped (unrecognized format), 4 failed requests, 0 failed lines without an ID

@@ -6,7 +6,7 @@ pub enum Level { Missing, Low, Warn, Error, Fatal, Unknown }
 @derive(Copy, Eq)
 pub enum When { Missing, Unreadable, At { ns: i64 } }
 
-// Text fields are still escaped.
+// Structured logs keep their escapes until the report is built.
 pub struct Line {
     pub id: Option<[u8]>,
     // Index in ID_NAMES, or 0 for the --id name.
@@ -17,6 +17,7 @@ pub struct Line {
     pub status: u64,
     pub service: Option<[u8]>,
     pub message: Option<[u8]>,
+    pub plain_message: bool = false,
     pub pid: [u8],
 }
 
@@ -236,7 +237,9 @@ pub fn read_line(src: [u8], id_name: str) -> Option<Line> {
 }
 
 priv fn read_text(src: [u8], id_name: str) -> Option<Line> fails { std.json.Bad } {
-    if read_logfmt(src, id_name) is .Some(line) { .Some(line) } else { read_prefixed(src, id_name)? }
+    if read_logfmt(src, id_name) is .Some(line) { return .Some(line) }
+    if read_tagged(src, id_name) is .Some(line) { return .Some(line) }
+    read_prefixed(src, id_name)?
 }
 
 // Where each field was found, as an index in its list of names. A lower one wins.

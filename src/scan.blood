@@ -178,7 +178,8 @@ priv fn find_failed(data: [u8], id_name: str, fallback: str, key: std.crypto.Sip
             continue
         }
         t.with_id += 1
-        t.id_fields[line.id_rank] += 1
+        // Positional tags are not named fields.
+        if line.id_rank != NO_RANK { t.id_fields[line.id_rank] += 1 }
         if raw.len > ID_MAX {
             if line.failed() { t.long_id += 1 }
             continue

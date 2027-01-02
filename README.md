@@ -4,9 +4,10 @@
 
 [![Verified on Blood 0.0.25](https://awesome-blood.pages.dev/badges/satyakwok/runut.svg)](https://awesome-blood.pages.dev/projects/satyakwok/runut)
 
-Finds failed requests in JSON or logfmt logs, groups them by the first problem
-seen, and shows one example timeline for each group. You do not give it a
-request ID or a healthy log to compare with. The logs can also be `.gz` files.
+Finds failed requests in JSON, logfmt and tagged Rails or Spring logs.
+Groups them by the first problem seen and shows one timeline per group.
+You do not give it a request ID or a healthy log to compare with. The logs
+can also be `.gz` files.
 
 **[runut.satyakwok.dev](https://runut.satyakwok.dev)**: see how it works, or
 try it on your own log. It runs in the page, and your log stays in your browser.
@@ -39,7 +40,7 @@ $ runut gateway.log orders.log payments.log stock.log
 
 [...]
 
-4 files, 24,082 lines, 0 skipped (not JSON or logfmt), 75 failed requests, 0 failed lines without an ID
+4 files, 24,082 lines, 0 skipped (unrecognized format), 75 failed requests, 0 failed lines without an ID
 ```
 
 `>` marks the first problem seen. `[...]` stands for two more groups, of 25 and
@@ -127,9 +128,21 @@ lines and empty files do not count. With `--json` the reason is in
 
 ## What it reads
 
-One JSON object or one logfmt entry (`key=value key=value`) per line. Other
-lines are skipped and counted. The logs of Fastify (pino), winston, structlog
-and Go's slog work.
+One JSON object or one logfmt entry (`key=value key=value`) per line. The logs
+of Fastify (pino), winston, structlog and Go's slog work.
+
+runut also reads these two plain text formats when you don't set `--id`:
+
+```text
+W, [2026-12-27T10:00:01.000 #1] WARN -- : [abc123] db pool empty
+2026-12-27 10:00:01.000 WARN  [api,abc123,def] 1 --- [main] a.B : db pool empty
+```
+
+For Rails, put the request ID in a single tag. Use a UUID or a hex ID
+with at least six characters and a letter. Short IDs under eight characters
+also need a digit. For Spring, put `[service,traceId,spanId]` after the level.
+The middle field is the hex trace ID. Neither timestamp has a time zone,
+so the report shows `no time`. Other formats are skipped and counted.
 
 Some tools put text before each line. runut takes it off when the line is not
 JSON or logfmt by itself:
