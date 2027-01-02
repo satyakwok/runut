@@ -36,9 +36,9 @@ priv const ROWS_BEFORE: u64 = 8
 
 priv const NO_MESSAGE: str = "(no message)"
 
-priv fn text_of(raw: Option<[u8]>, fallback: str) -> str {
+priv fn text_of(raw: Option<[u8]>, fallback: str, plain: bool = false) -> str {
     // Traefik writes "msg":"" on every line.
-    if raw is .Some(r) && r.len > 0 { clean(unescape(r), 4096) } else { fallback.clone() }
+    if raw is .Some(r) && r.len > 0 { clean(if plain { std.text.from_utf8_lossy(r) } else { unescape(r) }, 4096) } else { fallback.clone() }
 }
 
 pub fn read_row(input: Input, mut st: State, hit: Hit) -> Option<Row> needs { std.sys.Fs } fails { Stop } {
@@ -57,7 +57,7 @@ pub fn read_row(input: Input, mut st: State, hit: Hit) -> Option<Row> needs { st
         service: clean(text_of(line.service, input.sources[file].service), TEXT_MAX),
         level: line.level_shown(),
         status: line.status,
-        message: clean(text_of(line.message, NO_MESSAGE), TEXT_MAX),
+        message: clean(text_of(line.message, NO_MESSAGE, line.plain_message), TEXT_MAX),
         file: input.sources[file].shown.clone(),
     })
 }
@@ -72,7 +72,7 @@ pub struct Label { pub service: str, pub message: str, pub key: str }
 
 pub fn line_label(line: Line, fallback: str) -> Label {
     let service = clean(text_of(line.service, fallback), TEXT_MAX)
-    let message = clean(shape(text_of(line.message, NO_MESSAGE)), TEXT_MAX)
+    let message = clean(shape(text_of(line.message, NO_MESSAGE, line.plain_message)), TEXT_MAX)
     let key = shape_key(service, message)
     Label { service, message, key }
 }

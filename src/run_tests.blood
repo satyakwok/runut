@@ -222,7 +222,7 @@ test "empty file" {
         std.sys.write_text("a.log", "")?
         let r = go(["a.log"], Limits {})?
         assert r.code == 0
-        assert r.out == "Cannot tell if requests failed: the log is empty.\n\n1 file, 0 lines, 0 skipped (not JSON or logfmt), 0 failed requests, 0 failed lines without an ID\n"
+        assert r.out == "Cannot tell if requests failed: the log is empty.\n\n1 file, 0 lines, 0 skipped (unrecognized format), 0 failed requests, 0 failed lines without an ID\n"
     }
 }
 
